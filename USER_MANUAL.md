@@ -182,9 +182,10 @@ Switch to the **Dashboard** tab for a full-page overview of your cluster:
 
 Switch to the **Docker** tab to manage and launch Docker containers directly from inside the app without leaving the workbench:
 
-- **Container table**: Lists all local containers (`Container`, `State`, `Status`, `Image`, `Ports`) sorted with stopped containers first for quick launching.
-- **Filter**: Search by container name, image, status, or port, and filter by state (`All states`, `Running`, `Stopped`).
-- **Multi-select controls**: Select one or more containers and click **Start selected**, **Stop**, **Restart**, or **Logs**, or click **Start all stopped** to start every exited container. Double-click a stopped container to start it, or a running container to inspect its logs inline.
+- **Grouped container tree**: Automatically groups containers by Docker Compose stack (e.g., `bigdata-lab`, `german_articles`) with collapsible child rows, alongside standalone containers (`neo4j`), mirroring Docker Desktop.
+- **Inline row actions**: Every Compose stack and container row includes direct **▶ Start**, **■ Stop**, **↻ Restart**, and **Logs** buttons right in the `Actions` column — no row selection required.
+- **Filter**: Search by stack name, container name, image, status, or port (matching stacks auto-expand), and filter by state (`All states`, `Running`, `Stopped`).
+- **Multi-select & bulk controls**: Select one or more stacks/containers and click **Start selected**, **Stop selected**, **Restart**, or **Logs**, or use **Start all stopped** / **Stop all running**. Double-click a stopped container to start it, or a running container to view its logs inline.
 - **Docker Compose**: Pick any `docker-compose.yml` via **Browse…** (remembered across sessions) and run **Compose Up (`-d`)** or **Compose Down** with inline output.
 - **Launch Docker Desktop**: If the Docker daemon is stopped on Windows, click **Launch Docker Desktop** right in the Docker header, wait a few seconds, and click **Refresh**.
 - **Terminal Docker CLI**: You can also run `docker ps -a`, `docker start <container>`, or `docker compose up -d` directly from the embedded **Terminal (`Ctrl+T`)**.

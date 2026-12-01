@@ -3,37 +3,45 @@ import os
 import subprocess
 import sys
 
-from PySide6.QtCore import QItemSelectionModel, Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton, QSplitter,
-                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .branding import logo_label
 from .tool_workspace import fetch_docker_containers
 from .widgets import set_role
 
 _CARD_QSS = "QFrame#dockerPanel{background:#1d2026;border:1px solid #2c313a;border-radius:10px;}"
-_TABLE_QSS = (
-    "QTableWidget{background:#1d2026;border:1px solid #2c313a;border-radius:8px;gridline-color:#262a33;"
+_TREE_QSS = (
+    "QTreeWidget{background:#1d2026;border:1px solid #2c313a;border-radius:8px;outline:none;"
     "selection-background-color:#263248;}"
     "QHeaderView::section{background:#181b20;color:#9aa3af;border:none;border-bottom:1px solid #2c313a;"
     "padding:6px 8px;font-size:11px;font-weight:bold;}"
-    "QTableWidget::item{padding:5px 8px;border-bottom:1px solid #262a33;}"
+    "QTreeWidget::item{padding:4px 6px;min-height:28px;border-bottom:1px solid #262a33;}"
+    "QTreeWidget::item:selected{background:#263248;}"
 )
+
+_ROW_BTN_BASE = "border-radius:4px;padding:2px 8px;font-size:11px;font-weight:bold;min-height:22px;"
+_ROW_START_QSS = f"QPushButton{{background:#1e3a6d;color:#bfdbfe;border:1px solid #2563eb;{_ROW_BTN_BASE}}}QPushButton:hover{{background:#2563eb;color:#ffffff;}}"
+_ROW_STOP_QSS = f"QPushButton{{background:#3d181d;color:#fca5a5;border:1px solid #dc2626;{_ROW_BTN_BASE}}}QPushButton:hover{{background:#991b1b;color:#ffffff;}}"
+_ROW_NEUTRAL_QSS = f"QPushButton{{background:#262930;color:#cbd5e1;border:1px solid #3a3f4a;{_ROW_BTN_BASE}}}QPushButton:hover{{background:#343946;color:#ffffff;}}"
 
 _STATE_COLOR = {
     "running": "#34d399",
+    "partial": "#fbbf24",
     "restarting": "#fbbf24",
     "paused": "#fbbf24",
     "exited": "#9aa3af",
+    "stopped": "#9aa3af",
     "created": "#9aa3af",
     "dead": "#f87171",
 }
 
 
 class DockerTab(QWidget):
-    """Top-level Docker manager for starting, stopping, inspecting, and launching containers."""
+    """Top-level Docker manager grouped by Compose stack with inline Start/Stop/Restart/Logs."""
 
     containers_action_requested = Signal(list, str)  # (container_names, "start"|"stop"|"restart"|"logs")
     compose_action_requested = Signal(str, str)      # (compose_file, "up"|"down")
@@ -46,6 +54,7 @@ class DockerTab(QWidget):
         self._in_flight = False
         self._seq = 0
         self._containers: dict[str, dict] = {}
+        self._expanded_groups: set[str] = set()
 
         self.setObjectName("dockerTab")
         self.setAttribute(Qt.WA_StyledBackground, True)
@@ -73,23 +82,23 @@ class DockerTab(QWidget):
 
         self.start_btn = QPushButton("Start selected")
         set_role(self.start_btn, "primary")
-        self.start_btn.setToolTip("Select stopped container(s) in the table below to start")
+        self.start_btn.setToolTip("Select stopped container(s) or a stack below to start")
         self.start_btn.setEnabled(False)
         self.start_btn.clicked.connect(lambda: self._emit_selected("start"))
 
         self.stop_btn = QPushButton("Stop selected")
         set_role(self.stop_btn, "danger")
-        self.stop_btn.setToolTip("Select running container(s) in the table below to stop")
+        self.stop_btn.setToolTip("Select running container(s) or a stack below to stop")
         self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(lambda: self._emit_selected("stop"))
 
         self.restart_btn = QPushButton("Restart")
-        self.restart_btn.setToolTip("Select container(s) in the table below to restart")
+        self.restart_btn.setToolTip("Select container(s) or a stack below to restart")
         self.restart_btn.setEnabled(False)
         self.restart_btn.clicked.connect(lambda: self._emit_selected("restart"))
 
         self.logs_btn = QPushButton("Logs")
-        self.logs_btn.setToolTip("Select one container in the table below to view logs")
+        self.logs_btn.setToolTip("Select one container below to view logs")
         self.logs_btn.setEnabled(False)
         self.logs_btn.clicked.connect(lambda: self._emit_selected("logs"))
 
@@ -126,12 +135,12 @@ class DockerTab(QWidget):
         frow = QHBoxLayout()
         frow.setSpacing(8)
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("Filter containers by name, image, status, or port…")
-        self.search_edit.textChanged.connect(self._render_table)
+        self.search_edit.setPlaceholderText("Filter stacks or containers by name, image, status, or port…")
+        self.search_edit.textChanged.connect(self._render_tree)
 
         self.state_box = QComboBox()
         self.state_box.addItems(["All states", "Running", "Stopped"])
-        self.state_box.currentIndexChanged.connect(self._render_table)
+        self.state_box.currentIndexChanged.connect(self._render_tree)
 
         frow.addWidget(self.search_edit, 1)
         frow.addWidget(self.state_box)
@@ -156,34 +165,40 @@ class DockerTab(QWidget):
         cv.addLayout(crow)
         root.addWidget(ctrl_card)
 
-        # -- Split: Containers Table + Inline Output/Logs ---------------------
+        # -- Split: Grouped Containers Tree + Inline Output/Logs --------------
         split = QSplitter(Qt.Vertical)
         split.setChildrenCollapsible(False)
         split.setHandleWidth(5)
 
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["Container", "State", "Status", "Image", "Ports"])
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setShowGrid(False)
-        self.table.setStyleSheet(_TABLE_QSS)
-        self.table.itemSelectionChanged.connect(self._update_buttons)
-        self.table.cellDoubleClicked.connect(self._on_double_click)
-        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.table.customContextMenuRequested.connect(self._open_menu)
-        thdr = self.table.horizontalHeader()
-        thdr.setStretchLastSection(True)
+        self.tree = QTreeWidget()
+        self.tree.setColumnCount(6)
+        self.tree.setHeaderLabels(["Name", "State", "Status", "Image", "Ports", "Actions"])
+        self.tree.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.tree.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.tree.setRootIsDecorated(True)
+        self.tree.setIndentation(18)
+        self.tree.setStyleSheet(_TREE_QSS)
+        self.tree.itemSelectionChanged.connect(self._update_buttons)
+        self.tree.itemDoubleClicked.connect(self._on_double_click)
+        self.tree.itemExpanded.connect(self._on_group_toggled)
+        self.tree.itemCollapsed.connect(self._on_group_toggled)
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._open_menu)
+
+        thdr = self.tree.header()
+        thdr.setStretchLastSection(False)
         thdr.setSectionResizeMode(0, QHeaderView.Interactive)
         thdr.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         thdr.setSectionResizeMode(2, QHeaderView.Interactive)
         thdr.setSectionResizeMode(3, QHeaderView.Interactive)
         thdr.setSectionResizeMode(4, QHeaderView.Stretch)
-        self.table.setColumnWidth(0, 180)
-        self.table.setColumnWidth(2, 180)
-        self.table.setColumnWidth(3, 210)
-        split.addWidget(self.table)
+        thdr.setSectionResizeMode(5, QHeaderView.Fixed)
+        self.tree.setColumnWidth(0, 220)
+        self.tree.setColumnWidth(2, 185)
+        self.tree.setColumnWidth(3, 190)
+        self.tree.setColumnWidth(5, 215)
+        split.addWidget(self.tree)
 
         log_box = QFrame()
         log_box.setObjectName("dockerPanel")
@@ -203,7 +218,7 @@ class DockerTab(QWidget):
 
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
-        self.log_view.setPlaceholderText("Select container(s) and click Start, Stop, Restart, or Logs — output appears here.")
+        self.log_view.setPlaceholderText("Use the inline Start/Stop/Logs buttons on any stack or container — output appears here.")
         self.log_view.setStyleSheet("background:#14161a;color:#e5e7eb;border:1px solid #2c313a;font-family:Consolas,monospace;")
         lv.addWidget(self.log_view, 1)
         split.addWidget(log_box)
@@ -213,7 +228,7 @@ class DockerTab(QWidget):
         root.addWidget(split, 1)
 
         self._detect_default_compose()
-        self._render_table()
+        self._render_tree()
 
     # -- public API -----------------------------------------------------------
     def refresh(self):
@@ -221,7 +236,7 @@ class DockerTab(QWidget):
             return
         if not self._is_live():
             self.subtitle_lbl.setText("Offline / test mode — connect a Docker profile to list containers")
-            self._render_table()
+            self._render_tree()
             return
 
         self._in_flight = True
@@ -255,9 +270,11 @@ class DockerTab(QWidget):
             self.subtitle_lbl.setText("No Docker containers found (or Docker daemon is not running)")
             self.launch_desktop_btn.setVisible(sys.platform == "win32")
         else:
-            self.subtitle_lbl.setText(f"{running} running · {stopped} stopped · {total} total container(s)")
+            projects = {v.get("project", "") for v in self._containers.values() if v.get("project")}
+            proj_txt = f" · {len(projects)} stack(s)" if projects else ""
+            self.subtitle_lbl.setText(f"{running} running · {stopped} stopped · {total} total container(s){proj_txt}")
             self.launch_desktop_btn.hide()
-        self._render_table()
+        self._render_tree()
 
     def _launch_docker_desktop(self):
         exe = os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Docker", "Docker", "Docker Desktop.exe")
@@ -276,12 +293,22 @@ class DockerTab(QWidget):
         self.log_view.setPlainText(text or "(no output)")
 
     def selected_containers(self) -> list[str]:
-        rows = sorted({idx.row() for idx in self.table.selectionModel().selectedIndexes()})
+        seen = set()
         out = []
-        for r in rows:
-            it = self.table.item(r, 0)
-            if it and it.text() and not it.text().startswith("("):
-                out.append(it.text())
+        for item in self.tree.selectedItems():
+            meta = item.data(0, Qt.UserRole)
+            if not meta:
+                continue
+            if meta[0] == "container":
+                name = meta[1]
+                if name not in seen:
+                    seen.add(name)
+                    out.append(name)
+            elif meta[0] == "group":
+                for name in meta[2]:
+                    if name not in seen:
+                        seen.add(name)
+                        out.append(name)
         return out
 
     # -- internal helpers -----------------------------------------------------
@@ -307,48 +334,170 @@ class DockerTab(QWidget):
         if path:
             self.compose_edit.setText(path)
 
-    def _render_table(self, *_):
-        prev_sel = set(self.selected_containers())
+    def _on_group_toggled(self, item: QTreeWidgetItem):
+        meta = item.data(0, Qt.UserRole)
+        if meta and meta[0] == "group":
+            if item.isExpanded():
+                self._expanded_groups.add(meta[1])
+            else:
+                self._expanded_groups.discard(meta[1])
+
+    def _make_row_btn(self, text: str, qss: str, tip: str, slot) -> QPushButton:
+        btn = QPushButton(text)
+        btn.setStyleSheet(qss)
+        btn.setToolTip(tip)
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setFocusPolicy(Qt.NoFocus)
+        btn.clicked.connect(slot)
+        return btn
+
+    def _make_actions_widget(self, targets: list[str], running_targets: list[str], is_group: bool, label: str) -> QWidget:
+        box = QWidget()
+        box.setStyleSheet("background:transparent;border:none;")
+        lay = QHBoxLayout(box)
+        lay.setContentsMargins(4, 2, 4, 2)
+        lay.setSpacing(4)
+
+        if running_targets:
+            stop_targets = list(running_targets)
+            lay.addWidget(self._make_row_btn(
+                "■ Stop", _ROW_STOP_QSS, f"Stop {label}",
+                lambda _=False, t=stop_targets: self.containers_action_requested.emit(t, "stop"),
+            ))
+            lay.addWidget(self._make_row_btn(
+                "↻", _ROW_NEUTRAL_QSS, f"Restart {label}",
+                lambda _=False, t=list(targets): self.containers_action_requested.emit(t, "restart"),
+            ))
+        else:
+            lay.addWidget(self._make_row_btn(
+                "▶ Start", _ROW_START_QSS, f"Start {label}",
+                lambda _=False, t=list(targets): self.containers_action_requested.emit(t, "start"),
+            ))
+
+        if not is_group:
+            name = targets[0]
+            lay.addWidget(self._make_row_btn(
+                "Logs", _ROW_NEUTRAL_QSS, f"View logs for {name}",
+                lambda _=False, n=name: self.containers_action_requested.emit([n], "logs"),
+            ))
+
+        lay.addStretch(1)
+        return box
+
+    def _build_container_item(self, name: str, info: dict) -> QTreeWidgetItem:
+        st = (info.get("state") or "unknown").lower()
+        dot = "●" if st == "running" else "○"
+        item = QTreeWidgetItem([
+            f"{dot}  {name}",
+            st,
+            info.get("status", ""),
+            info.get("image", ""),
+            info.get("ports", ""),
+            "",
+        ])
+        item.setData(0, Qt.UserRole, ("container", name))
+        item.setForeground(1, QColor(_STATE_COLOR.get(st, "#9aa3af")))
+        return item
+
+    def _render_tree(self, *_):
+        prev_sel = {
+            (m[0], m[1])
+            for it in self.tree.selectedItems()
+            if (m := it.data(0, Qt.UserRole)) is not None
+        }
         q = self.search_edit.text().strip().lower()
         want = self.state_box.currentText()
-        items = []
-        for name, info in sorted(
-            self._containers.items(),
-            key=lambda kv: (0 if kv[1].get("state") != "running" else 1, kv[0].lower()),
-        ):
+
+        # Partition filtered containers into Compose stacks vs standalone rows
+        groups: dict[str, list[tuple[str, dict]]] = {}
+        standalone: list[tuple[str, dict]] = []
+        for name, info in sorted(self._containers.items(), key=lambda kv: kv[0].lower()):
             st = (info.get("state") or "unknown").lower()
             if want == "Running" and st != "running":
                 continue
             if want == "Stopped" and st == "running":
                 continue
-            row_vals = (name, st, info.get("status", ""), info.get("image", ""), info.get("ports", ""))
-            if q and not any(q in v.lower() for v in row_vals):
+            proj = (info.get("project") or "").strip()
+            hay = (name, proj, st, info.get("status", ""), info.get("image", ""), info.get("ports", ""))
+            if q and not any(q in v.lower() for v in hay):
                 continue
-            items.append(row_vals)
+            if proj:
+                groups.setdefault(proj, []).append((name, info))
+            else:
+                standalone.append((name, info))
 
-        self.table.setRowCount(0)
-        if not items:
-            self.table.setRowCount(1)
+        self.tree.blockSignals(True)
+        self.tree.clear()
+
+        if not groups and not standalone:
             msg = "(no matching containers)" if self._containers else "(no Docker containers listed — click Refresh)"
-            it = QTableWidgetItem(msg)
-            it.setForeground(QColor("#9aa3af"))
-            self.table.setItem(0, 0, it)
-            for c in range(1, 5):
-                self.table.setItem(0, c, QTableWidgetItem(""))
-        else:
-            self.table.setRowCount(len(items))
-            sel_model = self.table.selectionModel()
-            for r, vals in enumerate(items):
-                for c, val in enumerate(vals):
-                    it = QTableWidgetItem(val)
-                    if c == 1:
-                        it.setForeground(QColor(_STATE_COLOR.get(val, "#9aa3af")))
-                    self.table.setItem(r, c, it)
-                if vals[0] in prev_sel:
-                    sel_model.select(
-                        self.table.model().index(r, 0),
-                        QItemSelectionModel.Select | QItemSelectionModel.Rows,
-                    )
+            empty = QTreeWidgetItem([msg, "", "", "", "", ""])
+            empty.setForeground(0, QColor("#9aa3af"))
+            self.tree.addTopLevelItem(empty)
+            self.tree.blockSignals(False)
+            self._update_buttons()
+            return
+
+        bold = QFont()
+        bold.setBold(True)
+
+        # Render Compose stack groups (running stacks first, then alphabetical)
+        sorted_groups = sorted(
+            groups.items(),
+            key=lambda kv: (0 if any(i.get("state") == "running" for _, i in kv[1]) else 1, kv[0].lower()),
+        )
+        for proj, members in sorted_groups:
+            names = [n for n, _ in members]
+            run_names = [n for n, i in members if i.get("state") == "running"]
+            n_run, n_tot = len(run_names), len(members)
+            if n_run == n_tot:
+                gstate, dot = "running", "●"
+            elif n_run > 0:
+                gstate, dot = "partial", "◐"
+            else:
+                gstate, dot = "stopped", "○"
+
+            gitem = QTreeWidgetItem([
+                f"{dot}  {proj}  ({n_run}/{n_tot})",
+                gstate,
+                f"{n_run} of {n_tot} running",
+                "Compose stack",
+                "",
+                "",
+            ])
+            gitem.setFont(0, bold)
+            gitem.setForeground(1, QColor(_STATE_COLOR.get(gstate, "#9aa3af")))
+            gitem.setForeground(3, QColor("#9aa3af"))
+            gitem.setData(0, Qt.UserRole, ("group", proj, names))
+            self.tree.addTopLevelItem(gitem)
+            self.tree.setItemWidget(gitem, 5, self._make_actions_widget(names, run_names, True, f"stack {proj}"))
+
+            for name, info in members:
+                citem = self._build_container_item(name, info)
+                gitem.addChild(citem)
+                is_run = [name] if info.get("state") == "running" else []
+                self.tree.setItemWidget(citem, 5, self._make_actions_widget([name], is_run, False, name))
+                if ("container", name) in prev_sel:
+                    citem.setSelected(True)
+
+            if ("group", proj) in prev_sel:
+                gitem.setSelected(True)
+            gitem.setExpanded(bool(q) or proj in self._expanded_groups)
+
+        # Render standalone containers (running first, then alphabetical)
+        sorted_standalone = sorted(
+            standalone,
+            key=lambda kv: (0 if kv[1].get("state") == "running" else 1, kv[0].lower()),
+        )
+        for name, info in sorted_standalone:
+            citem = self._build_container_item(name, info)
+            self.tree.addTopLevelItem(citem)
+            is_run = [name] if info.get("state") == "running" else []
+            self.tree.setItemWidget(citem, 5, self._make_actions_widget([name], is_run, False, name))
+            if ("container", name) in prev_sel:
+                citem.setSelected(True)
+
+        self.tree.blockSignals(False)
         self._update_buttons()
 
     def _update_buttons(self):
@@ -395,22 +544,42 @@ class DockerTab(QWidget):
             return
         self.compose_action_requested.emit(path, action)
 
-    def _on_double_click(self, row: int, _col: int):
-        it = self.table.item(row, 0)
-        if not it or not it.text() or it.text().startswith("("):
+    def _on_double_click(self, item: QTreeWidgetItem, _col: int):
+        meta = item.data(0, Qt.UserRole)
+        if not meta or meta[0] != "container":
             return
-        name = it.text()
+        name = meta[1]
         state = (self._containers.get(name) or {}).get("state", "")
         self.containers_action_requested.emit([name], "logs" if state == "running" else "start")
 
     def _open_menu(self, pos):
-        row = self.table.rowAt(pos.y())
-        if row < 0:
+        item = self.tree.itemAt(pos)
+        if not item:
             return
-        it = self.table.item(row, 0)
-        if not it or not it.text() or it.text().startswith("("):
+        meta = item.data(0, Qt.UserRole)
+        if not meta:
             return
-        name = it.text()
+
+        if meta[0] == "group":
+            proj, members = meta[1], list(meta[2])
+            stopped = [c for c in members if (self._containers.get(c) or {}).get("state") != "running"]
+            running = [c for c in members if (self._containers.get(c) or {}).get("state") == "running"]
+            m = QMenu(self)
+            if stopped:
+                m.addAction(f"Start stack {proj} ({len(stopped)} stopped)").triggered.connect(
+                    lambda: self.containers_action_requested.emit(stopped, "start")
+                )
+            if running:
+                m.addAction(f"Stop stack {proj} ({len(running)} running)").triggered.connect(
+                    lambda: self.containers_action_requested.emit(running, "stop")
+                )
+            m.addAction(f"Restart stack {proj}").triggered.connect(
+                lambda: self.containers_action_requested.emit(members, "restart")
+            )
+            m.exec(self.tree.viewport().mapToGlobal(pos))
+            return
+
+        name = meta[1]
         sel = self.selected_containers()
         targets = sel if name in sel else [name]
         label_suffix = f" ({len(targets)})" if len(targets) > 1 else f" ({name})"
@@ -423,4 +592,4 @@ class DockerTab(QWidget):
         m.addSeparator()
         m.addAction(f"Run shell command in {name}").triggered.connect(lambda: self.use_container_requested.emit(name))
         m.addAction("Copy container name").triggered.connect(lambda: QApplication.clipboard().setText(name))
-        m.exec(self.table.viewport().mapToGlobal(pos))
+        m.exec(self.tree.viewport().mapToGlobal(pos))

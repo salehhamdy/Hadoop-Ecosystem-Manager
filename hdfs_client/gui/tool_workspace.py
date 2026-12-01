@@ -32,24 +32,31 @@ def _run_cmd(args: list[str], timeout: int = 8) -> tuple[int, str]:
 
 
 def fetch_docker_containers() -> dict[str, dict]:
-    """Single-pass Docker inspection returning {name: {state, status, ports, image}}."""
+    """Single-pass Docker inspection returning {name: {state, status, ports, image, project, id}}."""
     rc, out = _run_cmd(
-        ["docker", "ps", "-a", "--format", "{{.Names}}|{{.State}}|{{.Status}}|{{.Ports}}|{{.Image}}"],
+        [
+            "docker", "ps", "-a", "--format",
+            '{{.Names}}|{{.State}}|{{.Status}}|{{.Ports}}|{{.Image}}|{{.Label "com.docker.compose.project"}}|{{.ID}}',
+        ],
         timeout=6,
     )
     if rc != 0:
         return {}
     res = {}
     for line in out.splitlines():
-        parts = line.split("|", 4)
+        parts = line.split("|", 6)
         if len(parts) >= 4:
             name, state, status, ports = parts[:4]
             image = parts[4].strip() if len(parts) > 4 else ""
+            project = parts[5].strip() if len(parts) > 5 else ""
+            cid = parts[6].strip() if len(parts) > 6 else ""
             res[name.strip()] = {
                 "state": state.strip().lower(),
                 "status": status.strip(),
                 "ports": ports.strip(),
                 "image": image,
+                "project": project,
+                "id": cid,
             }
     return res
 
