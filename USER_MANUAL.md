@@ -1,4 +1,8 @@
-# Hadoop Ecosystem Manager — User Manual
+<p align="center">
+  <img src="assets/logo.svg" alt="Hadoop Ecosystem Manager logo" width="76">
+</p>
+
+<h1 align="center">Hadoop Ecosystem Manager — User Manual</h1>
 
 Welcome to the **Hadoop Ecosystem Manager** (`hdfs_client`) user manual. This guide explains how to install, configure, connect, and use every workspace, tool manager, previewer, dashboard, terminal, and memory feature in the application.
 
@@ -36,8 +40,9 @@ Welcome to the **Hadoop Ecosystem Manager** (`hdfs_client`) user manual. This gu
 ### Starting the Application
 From the repository root, run:
 ```bash
-python -m hdfs_client.gui.main_window
+python -m hdfs_client
 ```
+(Or run `hdfs-client` directly if installed with `pip install -e .`.)
 
 ---
 

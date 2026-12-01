@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" role="img" aria-label="HDFS Client logo">
+  <rect x="1" y="1" width="94" height="94" rx="22" fill="#1d2026" stroke="#2c313a" stroke-width="2"/>
+  <g transform="translate(16,16) scale(0.6667)">
+    <g fill="#e8eaed">
+      <rect x="14" y="12" width="20" height="20" rx="4"/>
+      <rect x="62" y="12" width="20" height="20" rx="4"/>
+      <rect x="14" y="64" width="20" height="20" rx="4"/>
+      <rect x="62" y="64" width="20" height="20" rx="4"/>
+    </g>
+    <g fill="#4f8cff">
+      <rect x="14" y="38" width="20" height="20" rx="4"/>
+      <rect x="62" y="38" width="20" height="20" rx="4"/>
+      <rect x="34" y="45" width="28" height="6"/>
+    </g>
+  </g>
+</svg>
