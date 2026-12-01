@@ -1,11 +1,13 @@
 # Ignore everything by default
 *
 
-# Allow documentation, license, and gitignore
+# Allow documentation, license, packaging, and gitignore
 !.gitignore
 !README.md
 !USER_MANUAL.md
 !LICENSE
+!requirements.txt
+!pyproject.toml
 
 # Allow the hdfs_client package source files
 !hdfs_client/

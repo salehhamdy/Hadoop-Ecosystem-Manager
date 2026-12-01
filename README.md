@@ -37,9 +37,9 @@ A desktop workbench built with **Python** and **PySide6** for managing **HDFS** 
 ```bash
 git clone https://github.com/salehhamdy/Hadoop-Ecosystem-Manager.git
 cd Hadoop-Ecosystem-Manager
-pip install PySide6 requests
-# Optional: enable Parquet preview
-pip install pyarrow
+pip install -r requirements.txt
+# Or install as a package (adds the `hdfs-client` launcher; include `[parquet]` for Parquet preview):
+# pip install -e ".[parquet]"
 ```
 
 Launch the desktop application:
