@@ -99,7 +99,9 @@ def probe_hdfs_summary(profile, docker_map: dict[str, dict]) -> dict:
 
 
 def probe_spark(profile, docker_map: dict[str, dict]) -> dict:
-    url = f"http://{profile.host}:8080/json/"
+    spark_c = profile.service_container("spark", "spark-master") if hasattr(profile, "service_container") else "spark-master"
+    spark_p = profile.service_port("spark", 8080) if hasattr(profile, "service_port") else 8080
+    url = f"http://{profile.host}:{spark_p}/json/"
     try:
         r = requests.get(url, timeout=3)
         data = r.json()
@@ -116,36 +118,40 @@ def probe_spark(profile, docker_map: dict[str, dict]) -> dict:
                 "summary": f"Workers: {alive} | Cores: {cores_used}/{cores} | Memory: {mem_used}/{mem} MB | Active: {len(active)}",
                 "workers": data.get("workers", []),
                 "apps": [("Active", a) for a in active] + [("Completed", a) for a in completed[:15]],
-                "ui_url": f"http://{profile.host}:8080",
+                "ui_url": f"http://{profile.host}:{spark_p}",
             }
     except (requests.RequestException, ValueError):
         pass
-    c = docker_map.get("spark-master")
+    c = docker_map.get(spark_c)
     state = "Stopped" if (c and c["state"] != "running") else ("Error" if c else "Not detected")
-    detail = f"spark-master is {c['state']}" if c else "No Spark Standalone Master on :8080"
-    return {"status": state, "detail": detail, "summary": detail, "workers": [], "apps": [], "ui_url": f"http://{profile.host}:8080"}
+    detail = f"{spark_c} is {c['state']}" if c else f"No Spark Standalone Master on :{spark_p}"
+    return {"status": state, "detail": detail, "summary": detail, "workers": [], "apps": [], "ui_url": f"http://{profile.host}:{spark_p}"}
 
 
 def probe_kafka(profile, docker_map: dict[str, dict]) -> dict:
-    kc = docker_map.get("kafka")
-    kui = docker_map.get("kafka-ui")
+    kafka_c = profile.service_container("kafka", "kafka") if hasattr(profile, "service_container") else "kafka"
+    kafka_p = profile.service_port("kafka", 9094) if hasattr(profile, "service_port") else 9094
+    kui_c = profile.service_container("kafka-ui", "kafka-ui") if hasattr(profile, "service_container") else "kafka-ui"
+    kui_p = profile.service_port("kafka-ui", 8085) if hasattr(profile, "service_port") else 8085
+    kc = docker_map.get(kafka_c)
+    kui = docker_map.get(kui_c)
     topics: list[str] = []
     groups: list[str] = []
     ui_info = ""
 
     if kui and kui["state"] == "running":
         try:
-            r = requests.get(f"http://{profile.host}:8085/api/clusters", timeout=2)
+            r = requests.get(f"http://{profile.host}:{kui_p}/api/clusters", timeout=2)
             if r.status_code == 200 and isinstance(r.json(), list):
                 ui_info = f"Kafka UI up ({len(r.json())} cluster)"
         except (requests.RequestException, ValueError):
             pass
 
     if kc and kc["state"] == "running" and getattr(profile, "docker", False):
-        rc, out = _run_cmd(["docker", "exec", "kafka", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:9092", "--list"], timeout=10)
+        rc, out = _run_cmd(["docker", "exec", kafka_c, "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", f"{kafka_c}:9092", "--list"], timeout=10)
         if rc == 0:
             topics = [ln.strip() for ln in out.splitlines() if ln.strip()]
-        rc_g, out_g = _run_cmd(["docker", "exec", "kafka", "/opt/kafka/bin/kafka-consumer-groups.sh", "--bootstrap-server", "kafka:9092", "--list"], timeout=10)
+        rc_g, out_g = _run_cmd(["docker", "exec", kafka_c, "/opt/kafka/bin/kafka-consumer-groups.sh", "--bootstrap-server", f"{kafka_c}:9092", "--list"], timeout=10)
         if rc_g == 0:
             groups = [ln.strip() for ln in out_g.splitlines() if ln.strip()]
         ui_txt = ui_info or ("Kafka UI stopped" if kui and kui["state"] != "running" else "Kafka UI off")
@@ -155,34 +161,36 @@ def probe_kafka(profile, docker_map: dict[str, dict]) -> dict:
             "topics": topics,
             "groups": groups,
             "ui_running": bool(kui and kui["state"] == "running"),
-            "ui_url": f"http://{profile.host}:8085",
+            "ui_url": f"http://{profile.host}:{kui_p}",
         }
     tcp_ok = False
     try:
-        with socket.create_connection((profile.host, 9094), timeout=1.5):
+        with socket.create_connection((profile.host, kafka_p), timeout=1.5):
             tcp_ok = True
     except OSError:
         pass
     if tcp_ok:
-        return {"status": "Running", "detail": f"Broker reachable at {profile.host}:9094", "topics": [], "groups": [], "ui_running": False, "ui_url": f"http://{profile.host}:8085"}
+        return {"status": "Running", "detail": f"Broker reachable at {profile.host}:{kafka_p}", "topics": [], "groups": [], "ui_running": False, "ui_url": f"http://{profile.host}:{kui_p}"}
     st = "Stopped" if kc else "Not detected"
-    return {"status": st, "detail": f"kafka container is {kc['state']}" if kc else "Kafka broker not detected",
-            "topics": [], "groups": [], "ui_running": False, "ui_url": f"http://{profile.host}:8085"}
+    return {"status": st, "detail": f"{kafka_c} container is {kc['state']}" if kc else "Kafka broker not detected",
+            "topics": [], "groups": [], "ui_running": False, "ui_url": f"http://{profile.host}:{kui_p}"}
 
 
 def probe_airflow(profile, docker_map: dict[str, dict]) -> dict:
-    web = docker_map.get("airflow-webserver")
+    web_c = profile.service_container("airflow", "airflow-webserver") if hasattr(profile, "service_container") else "airflow-webserver"
+    web_p = profile.service_port("airflow", 8088) if hasattr(profile, "service_port") else 8088
+    web = docker_map.get(web_c)
     sched = docker_map.get("airflow-scheduler")
     dags: list[dict] = []
     try:
-        r = requests.get(f"http://{profile.host}:8088/health", timeout=3)
+        r = requests.get(f"http://{profile.host}:{web_p}/health", timeout=3)
         data = r.json()
         if "metadatabase" in data:
             db_ok = (data.get("metadatabase") or {}).get("status") == "healthy"
             sched_st = (data.get("scheduler") or {}).get("status") or "unknown"
             sched_up = bool(sched and sched["state"] == "running") or sched_st == "healthy"
             if web and web["state"] == "running" and getattr(profile, "docker", False):
-                rc, out = _run_cmd(["docker", "exec", "airflow-webserver", "airflow", "dags", "list", "-o", "json"], timeout=15)
+                rc, out = _run_cmd(["docker", "exec", web_c, "airflow", "dags", "list", "-o", "json"], timeout=15)
                 if rc == 0 and out.startswith("["):
                     try:
                         dags = json.loads(out)
@@ -196,55 +204,91 @@ def probe_airflow(profile, docker_map: dict[str, dict]) -> dict:
                 "db_healthy": db_ok,
                 "scheduler_up": sched_up,
                 "dags": dags,
-                "ui_url": f"http://{profile.host}:8088",
+                "ui_url": f"http://{profile.host}:{web_p}",
             }
     except (requests.RequestException, ValueError):
         pass
     st = "Stopped" if web else "Not detected"
-    return {"status": st, "detail": f"airflow-webserver is {web['state']}" if web else "Airflow webserver not detected",
-            "db_healthy": False, "scheduler_up": False, "dags": [], "ui_url": f"http://{profile.host}:8088"}
+    return {"status": st, "detail": f"{web_c} is {web['state']}" if web else "Airflow webserver not detected",
+            "db_healthy": False, "scheduler_up": False, "dags": [], "ui_url": f"http://{profile.host}:{web_p}"}
+
+
+_TOOL_TO_SERVICE_KEY = {
+    "Jupyter": ("jupyter", "jupyter", 8888),
+    "YARN": ("yarn", "resourcemanager", 8088),
+    "Presto / Trino": ("trino", "trino", 8080),
+    "ZooKeeper": ("zookeeper", "zookeeper", 2181),
+    "Hive": ("hive", "hive-server", 10002),
+    "HBase": ("hbase", "hbase-master", 16010),
+    "Oozie": ("oozie", "oozie", 11000),
+    "Impala": ("impala", "impala", 25000),
+    "Flume": ("flume", "flume", 0),
+    "Ambari / Cloudera Manager": ("ambari", "ambari", 8080),
+}
 
 
 def probe_generic_tool(tool: str, profile, docker_map: dict[str, dict]) -> dict:
     if tool == "Jupyter":
-        jc = docker_map.get("jupyter")
+        jc_name = profile.service_container("jupyter", "jupyter") if hasattr(profile, "service_container") else "jupyter"
+        jp = profile.service_port("jupyter", 8888) if hasattr(profile, "service_port") else 8888
+        jc = docker_map.get(jc_name)
         try:
-            r = requests.get(f"http://{profile.host}:8888/api/status", timeout=2)
+            r = requests.get(f"http://{profile.host}:{jp}/api/status", timeout=2)
             if r.status_code in (200, 401, 403):
-                return {"status": "Running", "detail": f"JupyterLab reachable on :8888"}
+                return {"status": "Running", "detail": f"JupyterLab reachable on :{jp}"}
         except requests.RequestException:
             pass
-        return {"status": "Stopped" if jc else "Not detected", "detail": f"jupyter container is {jc['state']}" if jc else "Jupyter stopped / not running"}
+        return {"status": "Stopped" if jc else "Not detected", "detail": f"{jc_name} container is {jc['state']}" if jc else "Jupyter stopped / not running"}
 
     if tool == "YARN":
+        yp = profile.service_port("yarn", 8088) if hasattr(profile, "service_port") else 8088
         try:
-            r = requests.get(f"http://{profile.host}:8088/ws/v1/cluster/metrics", timeout=2)
+            r = requests.get(f"http://{profile.host}:{yp}/ws/v1/cluster/metrics", timeout=2)
             if "clusterMetrics" in r.json():
                 m = r.json()["clusterMetrics"]
                 return {"status": "Running", "detail": f"Nodes: {m.get('activeNodes', 0)} · Running apps: {m.get('appsRunning', 0)}"}
         except (requests.RequestException, ValueError):
             pass
+        yc = docker_map.get(profile.service_container("yarn", "resourcemanager") if hasattr(profile, "service_container") else "resourcemanager")
+        if yc:
+            return {"status": "Running" if yc["state"] == "running" else "Stopped", "detail": f"YARN container is {yc['state']}"}
         return {"status": "Not detected", "detail": "ResourceManager REST API not configured (bigdata-lab uses Spark Standalone)"}
 
     if tool == "Presto / Trino":
+        tp = profile.service_port("trino", 8080) if hasattr(profile, "service_port") else 8080
         try:
-            r = requests.get(f"http://{profile.host}:8080/v1/info", timeout=2)
+            r = requests.get(f"http://{profile.host}:{tp}/v1/info", timeout=2)
             d = r.json()
             if "nodeVersion" in d and "coordinator" in d:
-                return {"status": "Running", "detail": f"Trino coordinator up"}
+                return {"status": "Running", "detail": f"Trino coordinator up (:{tp})"}
         except (requests.RequestException, ValueError):
             pass
+        tc = docker_map.get(profile.service_container("trino", "trino") if hasattr(profile, "service_container") else "trino")
+        if tc:
+            return {"status": "Running" if tc["state"] == "running" else "Stopped", "detail": f"Trino container is {tc['state']}"}
         return {"status": "Not detected", "detail": "Trino coordinator not configured on this cluster"}
 
     if tool == "ZooKeeper":
+        zp = profile.service_port("zookeeper", 2181) if hasattr(profile, "service_port") else 2181
         try:
-            with socket.create_connection((profile.host, 2181), timeout=1.5) as s:
+            with socket.create_connection((profile.host, zp), timeout=1.5) as s:
                 s.sendall(b"ruok")
                 if b"imok" in s.recv(16):
-                    return {"status": "Running", "detail": "ZooKeeper quorum responded imok (:2181)"}
+                    return {"status": "Running", "detail": f"ZooKeeper quorum responded imok (:{zp})"}
         except OSError:
             pass
+        zc = docker_map.get(profile.service_container("zookeeper", "zookeeper") if hasattr(profile, "service_container") else "zookeeper")
+        if zc:
+            return {"status": "Running" if zc["state"] == "running" else "Stopped", "detail": f"ZooKeeper container is {zc['state']}"}
         return {"status": "Not detected", "detail": "Not needed by Kafka KRaft in bigdata-lab"}
+
+    if tool in _TOOL_TO_SERVICE_KEY:
+        skey, def_c, _ = _TOOL_TO_SERVICE_KEY[tool]
+        cname = profile.service_container(skey, def_c) if hasattr(profile, "service_container") else def_c
+        cinfo = docker_map.get(cname)
+        if cinfo:
+            st = "Running" if cinfo["state"] == "running" else "Stopped"
+            return {"status": st, "detail": f"{cname} is {cinfo['state']}"}
 
     return {"status": "Not detected", "detail": f"Reference / remote cluster tool — configure command below or run on cluster"}
 

@@ -23,8 +23,9 @@ class SettingsTab(QWidget):
     """Top-level Settings tab controlling profile config, heartbeat, auto-refresh, and paths."""
 
     profile_saved = Signal(int, dict)   # (profile_index, updated_fields)
-    settings_applied = Signal(dict)     # {heartbeat_ms, auto_refresh_idx, startup_tab, compose_file, show_hidden}
+    settings_applied = Signal(dict)     # {heartbeat_ms, auto_refresh_idx, startup_tab, compose_file, show_hidden, auto_discover}
     reset_requested = Signal()
+    auto_detect_requested = Signal()
 
     def __init__(self, profiles, memo_dir: str, log_path: str, parent=None):
         super().__init__(parent)
@@ -102,6 +103,9 @@ class SettingsTab(QWidget):
         self.transport_box.addItems(["auto", "httpfs", "webhdfs"])
         self.docker_cb = QCheckBox("Enable local Docker integration && container checks")
         self.docker_cb.setStyleSheet(_TEXT_QSS)
+        self.auto_discover_cb = QCheckBox("Auto-detect && configure Docker containers automatically")
+        self.auto_discover_cb.setStyleSheet(_TEXT_QSS)
+        self.auto_discover_cb.setChecked(True)
         self.nn_container_edit = QLineEdit()
 
         pf.addRow("Profile:", self.profile_box)
@@ -112,9 +116,15 @@ class SettingsTab(QWidget):
         pf.addRow("Transport:", self.transport_box)
         pf.addRow("NameNode container:", self.nn_container_edit)
         pf.addRow("", self.docker_cb)
+        pf.addRow("", self.auto_discover_cb)
         prof_card.layout().addLayout(pf)
 
         prow = QHBoxLayout()
+        prow.setSpacing(8)
+        self.auto_detect_btn = QPushButton("Auto-Detect Docker")
+        self.auto_detect_btn.setToolTip("Scan local Docker containers and auto-configure ports, DataNodes, and ecosystem services")
+        self.auto_detect_btn.clicked.connect(self.auto_detect_requested.emit)
+        prow.addWidget(self.auto_detect_btn)
         prow.addStretch()
         self.save_profile_btn = QPushButton("Save profile")
         set_role(self.save_profile_btn, "primary")
@@ -206,7 +216,7 @@ class SettingsTab(QWidget):
         return card
 
     def sync_from_state(self, profile_idx: int, heartbeat_ms: int, auto_refresh_idx: int,
-                        startup_tab: str, compose_file: str, show_hidden: bool):
+                        startup_tab: str, compose_file: str, show_hidden: bool, auto_discover: bool = True):
         if 0 <= profile_idx < self.profile_box.count():
             self.profile_box.setCurrentIndex(profile_idx)
         self._load_profile_fields(self.profile_box.currentIndex())
@@ -218,6 +228,7 @@ class SettingsTab(QWidget):
             self.startup_tab_box.setCurrentIndex(idx)
         self.compose_edit.setText(compose_file or "")
         self.show_hidden_cb.setChecked(bool(show_hidden))
+        self.auto_discover_cb.setChecked(bool(auto_discover))
 
     def _load_profile_fields(self, idx: int):
         if not (0 <= idx < len(self._profiles)):
@@ -265,6 +276,7 @@ class SettingsTab(QWidget):
             "startup_tab": self.startup_tab_box.currentText(),
             "compose_file": self.compose_edit.text().strip(),
             "show_hidden": self.show_hidden_cb.isChecked(),
+            "auto_discover": self.auto_discover_cb.isChecked(),
         }
         self.settings_applied.emit(payload)
         self.status_lbl.setText("Settings applied and saved")
@@ -274,5 +286,6 @@ class SettingsTab(QWidget):
         self.auto_refresh_box.setCurrentIndex(0)
         self.startup_tab_box.setCurrentIndex(0)
         self.show_hidden_cb.setChecked(False)
+        self.auto_discover_cb.setChecked(True)
         self.reset_requested.emit()
         self.status_lbl.setText("Restored default settings")

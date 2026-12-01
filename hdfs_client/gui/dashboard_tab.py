@@ -562,7 +562,7 @@ class DashboardTab(QWidget):
             jupyter = probe_generic_tool("Jupyter", p, dmap)
             others = {}
             for name in OTHER_TOOLS:
-                if name in ("YARN", "ZooKeeper", "Presto / Trino"):
+                if name in ("YARN", "ZooKeeper", "Presto / Trino", "Hive", "HBase", "Oozie", "Impala", "Flume", "Ambari / Cloudera Manager"):
                     others[name] = probe_generic_tool(name, p, dmap)
             return {
                 "hdfs": hdfs,
@@ -613,19 +613,27 @@ class DashboardTab(QWidget):
         self.other_toggle_btn.setText(f"Other ecosystem tools ({len(OTHER_TOOLS)}) {arrow}")
 
     def _open_tile_menu(self, tile: _ServiceTile, pos, web_port: int | None, container: str | None):
+        prof = self._profile()
+        resolved_c = prof.resolve_container(container) if (container and hasattr(prof, "resolve_container")) else container
+        port_key = {
+            "HDFS": "hdfs", "Spark": "spark", "Kafka": "kafka-ui", "Airflow": "airflow",
+            "Jupyter": "jupyter", "YARN": "yarn", "Hive": "hive", "HBase": "hbase",
+            "Presto / Trino": "trino", "Oozie": "oozie", "Impala": "impala",
+        }.get(tile.key)
+        resolved_p = (prof.service_port(port_key, web_port) if (port_key and web_port and hasattr(prof, "service_port")) else web_port)
         m = QMenu(self)
         m.addAction(f"Manage {tile.key} in Workspace").triggered.connect(
             lambda: self.switch_tool_requested.emit(tile.target_tool)
         )
-        if web_port is not None:
-            m.addAction(f"Open Web UI (:{web_port})").triggered.connect(
-                lambda: self.open_url_requested.emit(f"http://{self._profile().host}:{web_port}")
+        if resolved_p is not None:
+            m.addAction(f"Open Web UI (:{resolved_p})").triggered.connect(
+                lambda: self.open_url_requested.emit(f"http://{prof.host}:{resolved_p}")
             )
-        if container:
+        if resolved_c:
             m.addSeparator()
             for label, act in (("Start", "start"), ("Stop", "stop"), ("Restart", "restart"), ("View logs", "logs")):
-                m.addAction(f"{label} ({container})").triggered.connect(
-                    lambda _=False, c=container, a=act: self.container_action_requested.emit(c, a)
+                m.addAction(f"{label} ({resolved_c})").triggered.connect(
+                    lambda _=False, c=resolved_c, a=act: self.container_action_requested.emit(c, a)
                 )
         m.exec(tile.mapToGlobal(pos))
 

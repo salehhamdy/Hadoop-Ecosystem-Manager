@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QSplitter, QStackedWidget, QStyle, QTabWidget, QTextEdit, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
+from ..autodiscover import apply_discovery_to_profile, discover_docker_environment
 from ..commands import TRANSFER_IDS, format_size
 from ..console import run_terminal_line
 from ..core import ConnectionFailed, FileSystem, HdfsError
@@ -419,6 +420,7 @@ class MainWindow(QMainWindow):
 
         self._startup_tab_name = "Workspace"
         self._heartbeat_ms = 5000
+        self._auto_discover = True
         self.dashboard_tab = DashboardTab(
             run_async=self._run_manager_async,
             profile_provider=self.current_profile,
@@ -448,12 +450,14 @@ class MainWindow(QMainWindow):
         self.docker_tab.containers_action_requested.connect(self._containers_action)
         self.docker_tab.compose_action_requested.connect(self._compose_action)
         self.docker_tab.use_container_requested.connect(self._use_container_from_docker)
+        self.docker_tab.auto_detect_requested.connect(lambda: self.auto_detect_docker(silent=False))
 
         self.memo_tab = MemoDirectoryTab(self.memo)
         self.settings_tab = SettingsTab(self.profiles, self.memo.dir_path, self.logger.path)
         self.settings_tab.profile_saved.connect(self._on_profile_saved)
         self.settings_tab.settings_applied.connect(self._on_settings_applied)
         self.settings_tab.reset_requested.connect(self._on_settings_reset)
+        self.settings_tab.auto_detect_requested.connect(lambda: self.auto_detect_docker(silent=False))
 
         self.view_tabs = QTabWidget()
         self.view_tabs.addTab(self.vert_split, "Workspace")
@@ -514,6 +518,8 @@ class MainWindow(QMainWindow):
         self._restore_settings()
         self._apply_host_filter(self.host_tree.rootIndex())
         self._update_status_bar()
+        if self._use_settings and self._auto_discover and self.fs_factory is make_fs:
+            QTimer.singleShot(600, lambda: self.auto_detect_docker(silent=True))
 
     @staticmethod
     def _pane_with_bar(bar_layout, widget):
@@ -565,6 +571,7 @@ class MainWindow(QMainWindow):
             self.full_dashboard_tab.auto_refresh_box.setCurrentIndex(ar)
         st_tab = s.value("startup_tab", "Workspace", type=str)
         self._startup_tab_name = st_tab or "Workspace"
+        self._auto_discover = s.value("auto_discover", True, type=bool)
         for i in range(self.view_tabs.count()):
             if self.view_tabs.tabText(i) == self._startup_tab_name:
                 self.view_tabs.setCurrentIndex(i)
@@ -586,6 +593,7 @@ class MainWindow(QMainWindow):
         s.setValue("heartbeat_ms", self._heartbeat_ms)
         s.setValue("dashboard_auto_refresh", self.dashboard_tab.auto_refresh_box.currentIndex())
         s.setValue("startup_tab", self._startup_tab_name)
+        s.setValue("auto_discover", self._auto_discover)
 
     # -- host & hdfs filtering ------------------------------------------------
     def _apply_host_filter(self, parent_idx):
@@ -957,13 +965,26 @@ class MainWindow(QMainWindow):
 
     def connect_(self):
         p = self.current_profile()
+        auto_disc = bool(self._auto_discover and self.fs_factory is make_fs)
 
         def work(_):
+            disc_summary = []
+            if auto_disc:
+                disc = discover_docker_environment()
+                disc_summary = apply_discovery_to_profile(p, disc)
             fs = self.fs_factory(p)
             fs.ls("/")
-            return fs
+            return fs, disc_summary
 
-        def ok(fs):
+        def ok(payload):
+            fs, disc_summary = payload
+            if disc_summary:
+                if self._use_settings:
+                    try:
+                        save_profiles(self.profiles)
+                    except OSError:
+                        pass
+                self.log("Auto-configured Docker: " + " · ".join(disc_summary), "ok")
             self.banner.setText("NameNode is in safe mode: writes will fail until DataNodes register.")
             self.banner.set_theme("warn")
             self.banner.hide()
@@ -1262,7 +1283,56 @@ class MainWindow(QMainWindow):
                 self._startup_tab_name,
                 self.docker_tab.compose_edit.text().strip(),
                 self.show_hidden_cb.isChecked(),
+                self._auto_discover,
             )
+
+    def auto_detect_docker(self, silent: bool = False):
+        """Scan local Docker containers and auto-configure the active profile with zero manual edits."""
+        p = self.current_profile()
+        if not silent:
+            self.docker_tab.show_output("Auto-Configure Docker", "Scanning local Docker containers…")
+            self.settings_tab.status_lbl.setText("Scanning Docker containers…")
+
+        def done(disc: dict):
+            summary = apply_discovery_to_profile(p, disc)
+            if summary:
+                if self._use_settings:
+                    try:
+                        save_profiles(self.profiles)
+                    except OSError as e:
+                        self.log(f"Could not save profiles.json: {e}", "error")
+                msg = " · ".join(summary)
+                self.settings_tab.sync_from_state(
+                    self.profile_box.currentIndex(),
+                    self._heartbeat_ms,
+                    self.dashboard_tab.auto_refresh_box.currentIndex(),
+                    self._startup_tab_name,
+                    self.docker_tab.compose_edit.text().strip(),
+                    self.show_hidden_cb.isChecked(),
+                    self._auto_discover,
+                )
+                self.settings_tab.status_lbl.setText(f"Auto-configured {len(summary)} item(s)")
+                self._update_status_bar()
+                if not silent:
+                    self.docker_tab.show_output("Auto-Configured Docker Profile", "\n".join(f"✓ {line}" for line in summary))
+                    self.log(f"Auto-configured Docker profile '{p.name}': {msg}", "ok")
+                    self._record_feed(f"Auto-configured Docker ({len(summary)} services)", "ok")
+                    self._record_memo("decision", f"Auto-configured Docker: {p.name}", detail="\n".join(summary), outcome="ok", tool="Docker", target=p.webhdfs_url)
+                    self.docker_tab.refresh()
+                    self.dashboard_tab.refresh()
+                    self.full_dashboard_tab.refresh()
+            elif not silent:
+                hint = "No operable Hadoop/ecosystem Docker containers found. Start Docker Desktop or containers first."
+                self.docker_tab.show_output("Auto-Configure Docker", hint)
+                self.settings_tab.status_lbl.setText("No operable containers detected")
+                self.log(hint, "info")
+
+        def fail(e):
+            if not silent:
+                self.docker_tab.show_output("Auto-Configure Docker (failed)", str(e))
+                self.settings_tab.status_lbl.setText(f"Auto-detect failed: {e}")
+
+        self._run_manager_async(discover_docker_environment, done, fail)
 
     def _on_profile_saved(self, idx: int, fields: dict):
         if not (0 <= idx < len(self.profiles)):
@@ -1299,6 +1369,8 @@ class MainWindow(QMainWindow):
         if cpath:
             self.docker_tab.compose_edit.setText(cpath)
         self.show_hidden_cb.setChecked(bool(payload.get("show_hidden", False)))
+        if "auto_discover" in payload:
+            self._auto_discover = bool(payload["auto_discover"])
         self._save_settings()
         self.log("Applied and saved application settings", "ok")
 
@@ -1309,6 +1381,7 @@ class MainWindow(QMainWindow):
             "startup_tab": "Workspace",
             "compose_file": self.docker_tab.compose_edit.text().strip(),
             "show_hidden": False,
+            "auto_discover": True,
         })
 
     def _record_memo(self, entry_type: str, title: str, detail: str = "", outcome: str = "ok", tool: str = "", target: str = ""):

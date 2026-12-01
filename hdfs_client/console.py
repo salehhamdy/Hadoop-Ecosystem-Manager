@@ -115,6 +115,7 @@ def _exec_in_container(profile, container: str, args: list[str]) -> str:
             "Raw hdfs/hadoop/ecosystem CLI & ! commands require a Docker profile.",
             "Use built-in short commands like `ls /`, `du /`, `mkdir /dir` for remote clusters.",
         )
+    container = profile.resolve_container(container) if hasattr(profile, "resolve_container") else container
     try:
         r = subprocess.run(["docker", "exec", container, *args],
                            capture_output=True, text=True, timeout=60)

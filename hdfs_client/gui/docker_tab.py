@@ -46,6 +46,7 @@ class DockerTab(QWidget):
     containers_action_requested = Signal(list, str)  # (container_names, "start"|"stop"|"restart"|"logs")
     compose_action_requested = Signal(str, str)      # (compose_file, "up"|"down")
     use_container_requested = Signal(str)            # container_name
+    auto_detect_requested = Signal()
 
     def __init__(self, run_async, is_live_provider=None, parent=None):
         super().__init__(parent)
@@ -116,11 +117,16 @@ class DockerTab(QWidget):
         self.launch_desktop_btn.clicked.connect(self._launch_docker_desktop)
         self.launch_desktop_btn.hide()
 
+        self.auto_detect_btn = QPushButton("Auto-Configure")
+        set_role(self.auto_detect_btn, "primary")
+        self.auto_detect_btn.setToolTip("Detect operable Docker containers and auto-configure HDFS, HttpFS, DataNodes, and ecosystem services")
+        self.auto_detect_btn.clicked.connect(self.auto_detect_requested.emit)
+
         self.refresh_btn = QPushButton("Refresh")
         self.refresh_btn.clicked.connect(self.refresh)
 
         for w in (self.start_btn, self.stop_btn, self.restart_btn, self.logs_btn,
-                  self.start_all_btn, self.stop_all_btn, self.launch_desktop_btn, self.refresh_btn):
+                  self.start_all_btn, self.stop_all_btn, self.launch_desktop_btn, self.auto_detect_btn, self.refresh_btn):
             hdr.addWidget(w)
         root.addLayout(hdr)
 

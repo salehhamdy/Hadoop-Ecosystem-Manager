@@ -36,6 +36,7 @@ def _exec_container(profile, container: str, args: list[str], tool_name: str, cl
             f"Live execution for {tool_name} requires a local Docker profile.",
             f"Click 'Copy CLI' to run on your cluster:\n{cli_preview}",
         )
+    container = profile.resolve_container(container) if hasattr(profile, "resolve_container") else container
     try:
         r = subprocess.run(["docker", "exec", container, *args], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as e:

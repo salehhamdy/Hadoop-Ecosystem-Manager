@@ -189,6 +189,7 @@ Switch to the **Docker** tab to manage and launch Docker containers directly fro
 - **Filter**: Search by stack name, container name, image, status, or port (matching stacks auto-expand), and filter by state (`All states`, `Running`, `Stopped`).
 - **Multi-select & bulk controls**: Select one or more stacks/containers and click **Start selected**, **Stop selected**, **Restart**, or **Logs**, or use **Start all stopped** / **Stop all running**. Double-click a stopped container to start it, or a running container to view its logs inline.
 - **Docker Compose**: Pick any `docker-compose.yml` via **Browse…** (remembered across sessions) and run **Compose Up (`-d`)** or **Compose Down** with inline output.
+- **Auto-Configure Docker**: Click **Auto-Configure** in the Docker tab (or **Auto-Detect Docker** in **Settings**) — or leave *Auto-detect & configure Docker containers automatically* enabled in **Settings** (on by default) — to automatically discover any Hadoop, HttpFS, DataNode, Spark, Kafka, Airflow, Jupyter, YARN, Hive, HBase, ZooKeeper, or Trino containers and configure their container names, published ports, and DataNode `host_map` without manually editing config files.
 - **Launch Docker Desktop**: If the Docker daemon is stopped on Windows, click **Launch Docker Desktop** right in the Docker header, wait a few seconds, and click **Refresh**.
 - **Terminal Docker CLI**: You can also run `docker ps -a`, `docker start <container>`, or `docker compose up -d` directly from the embedded **Terminal (`Ctrl+T`)**.
 
