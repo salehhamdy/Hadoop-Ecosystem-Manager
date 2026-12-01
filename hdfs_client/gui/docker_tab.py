@@ -3,7 +3,7 @@ import os
 import subprocess
 import sys
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QItemSelectionModel, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton, QSplitter,
@@ -73,25 +73,34 @@ class DockerTab(QWidget):
 
         self.start_btn = QPushButton("Start selected")
         set_role(self.start_btn, "primary")
+        self.start_btn.setToolTip("Select stopped container(s) in the table below to start")
         self.start_btn.setEnabled(False)
         self.start_btn.clicked.connect(lambda: self._emit_selected("start"))
 
-        self.stop_btn = QPushButton("Stop")
+        self.stop_btn = QPushButton("Stop selected")
         set_role(self.stop_btn, "danger")
+        self.stop_btn.setToolTip("Select running container(s) in the table below to stop")
         self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(lambda: self._emit_selected("stop"))
 
         self.restart_btn = QPushButton("Restart")
+        self.restart_btn.setToolTip("Select container(s) in the table below to restart")
         self.restart_btn.setEnabled(False)
         self.restart_btn.clicked.connect(lambda: self._emit_selected("restart"))
 
         self.logs_btn = QPushButton("Logs")
+        self.logs_btn.setToolTip("Select one container in the table below to view logs")
         self.logs_btn.setEnabled(False)
         self.logs_btn.clicked.connect(lambda: self._emit_selected("logs"))
 
         self.start_all_btn = QPushButton("Start all stopped")
         self.start_all_btn.setEnabled(False)
         self.start_all_btn.clicked.connect(self._start_all_stopped)
+
+        self.stop_all_btn = QPushButton("Stop all running")
+        set_role(self.stop_all_btn, "danger")
+        self.stop_all_btn.setEnabled(False)
+        self.stop_all_btn.clicked.connect(self._stop_all_running)
 
         self.launch_desktop_btn = QPushButton("Launch Docker Desktop")
         self.launch_desktop_btn.setToolTip("Start Docker Desktop if the Docker daemon is not running")
@@ -102,7 +111,7 @@ class DockerTab(QWidget):
         self.refresh_btn.clicked.connect(self.refresh)
 
         for w in (self.start_btn, self.stop_btn, self.restart_btn, self.logs_btn,
-                  self.start_all_btn, self.launch_desktop_btn, self.refresh_btn):
+                  self.start_all_btn, self.stop_all_btn, self.launch_desktop_btn, self.refresh_btn):
             hdr.addWidget(w)
         root.addLayout(hdr)
 
@@ -267,7 +276,7 @@ class DockerTab(QWidget):
         self.log_view.setPlainText(text or "(no output)")
 
     def selected_containers(self) -> list[str]:
-        rows = sorted({idx.row() for idx in self.table.selectionModel().selectedRows()})
+        rows = sorted({idx.row() for idx in self.table.selectionModel().selectedIndexes()})
         out = []
         for r in rows:
             it = self.table.item(r, 0)
@@ -299,6 +308,7 @@ class DockerTab(QWidget):
             self.compose_edit.setText(path)
 
     def _render_table(self, *_):
+        prev_sel = set(self.selected_containers())
         q = self.search_edit.text().strip().lower()
         want = self.state_box.currentText()
         items = []
@@ -327,23 +337,32 @@ class DockerTab(QWidget):
                 self.table.setItem(0, c, QTableWidgetItem(""))
         else:
             self.table.setRowCount(len(items))
+            sel_model = self.table.selectionModel()
             for r, vals in enumerate(items):
                 for c, val in enumerate(vals):
                     it = QTableWidgetItem(val)
                     if c == 1:
                         it.setForeground(QColor(_STATE_COLOR.get(val, "#9aa3af")))
                     self.table.setItem(r, c, it)
+                if vals[0] in prev_sel:
+                    sel_model.select(
+                        self.table.model().index(r, 0),
+                        QItemSelectionModel.Select | QItemSelectionModel.Rows,
+                    )
         self._update_buttons()
 
     def _update_buttons(self):
         sel = self.selected_containers()
         has_sel = bool(sel)
-        self.start_btn.setEnabled(has_sel)
-        self.stop_btn.setEnabled(has_sel)
+        sel_states = [(self._containers.get(c) or {}).get("state", "") for c in sel]
+        self.start_btn.setEnabled(any(s != "running" for s in sel_states))
+        self.stop_btn.setEnabled(any(s == "running" for s in sel_states))
         self.restart_btn.setEnabled(has_sel)
         self.logs_btn.setEnabled(len(sel) == 1)
         has_stopped = any(v.get("state") != "running" for v in self._containers.values())
+        has_running = any(v.get("state") == "running" for v in self._containers.values())
         self.start_all_btn.setEnabled(has_stopped)
+        self.stop_all_btn.setEnabled(has_running)
 
     def _emit_selected(self, action: str):
         sel = self.selected_containers()
@@ -351,13 +370,23 @@ class DockerTab(QWidget):
             return
         if action == "logs":
             self.containers_action_requested.emit([sel[0]], "logs")
-        else:
+            return
+        if action == "start":
+            sel = [c for c in sel if (self._containers.get(c) or {}).get("state") != "running"]
+        elif action == "stop":
+            sel = [c for c in sel if (self._containers.get(c) or {}).get("state") == "running"]
+        if sel:
             self.containers_action_requested.emit(sel, action)
 
     def _start_all_stopped(self):
         stopped = sorted(n for n, v in self._containers.items() if v.get("state") != "running")
         if stopped:
             self.containers_action_requested.emit(stopped, "start")
+
+    def _stop_all_running(self):
+        running = sorted(n for n, v in self._containers.items() if v.get("state") == "running")
+        if running:
+            self.containers_action_requested.emit(running, "stop")
 
     def _emit_compose(self, action: str):
         path = self.compose_edit.text().strip()
