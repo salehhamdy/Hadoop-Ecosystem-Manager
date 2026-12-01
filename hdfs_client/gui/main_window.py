@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 import requests
-from PySide6.QtCore import QDir, QSettings, Qt, QThreadPool, QUrl
+from PySide6.QtCore import QDir, QSettings, Qt, QThreadPool, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QFileDialog, QFileSystemModel, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
@@ -19,7 +19,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from ..commands import TRANSFER_IDS, format_size
 from ..console import run_terminal_line
-from ..core import FileSystem, HdfsError
+from ..core import ConnectionFailed, FileSystem, HdfsError
+from ..core.errors import from_remote
 from ..diagnostics import run_checks
 from ..ecosystem import ALL_BY_ID
 from ..logger import AppLogger
@@ -75,6 +76,10 @@ class MainWindow(QMainWindow):
         self._mgr_pool.setMaxThreadCount(4)
         self._mgr_tasks = set()
         self._closed = False
+        self._health_in_flight = False
+        self._health_timer = QTimer(self)
+        self._health_timer.setInterval(5000)
+        self._health_timer.timeout.connect(self._check_connection_alive)
         self._use_settings = use_settings
         self.preview_dialog: FilePreviewDialog | None = None
         self._preview_seq = 0
@@ -643,7 +648,11 @@ class MainWindow(QMainWindow):
             hint = getattr(e, "hint", "")
             self.log(f"{label or 'Error'}: {e}" + (f" — {hint}" if hint else ""), "error")
             if type(e).__name__ == "SafeMode":
+                self.banner.setText("NameNode is in safe mode: writes will fail until DataNodes register.")
+                self.banner.setStyleSheet("background:#ffb300;color:black;padding:4px")
                 self.banner.show()
+            elif isinstance(e, ConnectionFailed) and self.fs is not None:
+                self._handle_connection_lost(str(e))
             if err:
                 err(e)
 
@@ -663,6 +672,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self._closed = True
+        self._health_timer.stop()
         self._save_settings()
         self.dashboard_tab.stop_refresh()
         if self.preview_dialog is not None:
@@ -726,6 +736,20 @@ class MainWindow(QMainWindow):
             self._record_memo("connection", f"Diagnostics failed: {p.name}", detail=str(e), outcome="error", tool="HDFS", target=p.webhdfs_url),
         ))
 
+    def _apply_health_chip(self, res):
+        if res is None:
+            return
+        safe, n_live, missing = res
+        if safe:
+            self.health_chip.setText("Cluster: Safe Mode")
+            self.health_chip.setStyleSheet("padding:2px 8px;border-radius:4px;background:#3f3216;color:#ffd26a")
+        elif missing > 0 or n_live == 0:
+            self.health_chip.setText(f"Cluster: Degraded ({n_live} DNs)")
+            self.health_chip.setStyleSheet("padding:2px 8px;border-radius:4px;background:#471d22;color:#ff8f99")
+        else:
+            self.health_chip.setText(f"Cluster: Healthy · {n_live} DNs")
+            self.health_chip.setStyleSheet("padding:2px 8px;border-radius:4px;background:#1e3a2f;color:#7ee2a8")
+
     def _refresh_health(self):
         p = self.current_profile()
         if p.port == 1 or self.fs_factory is not make_fs:
@@ -741,21 +765,95 @@ class MainWindow(QMainWindow):
             live = json.loads(b["LiveNodes"]) if isinstance(b.get("LiveNodes"), str) else (b.get("LiveNodes") or {})
             return bool(b.get("Safemode")), len(live), int(b.get("NumberOfMissingBlocks", 0))
 
-        def ok(res):
-            if res is None:
-                return
-            safe, n_live, missing = res
-            if safe:
-                self.health_chip.setText("Cluster: Safe Mode")
-                self.health_chip.setStyleSheet("padding:2px 8px;border-radius:4px;background:#3f3216;color:#ffd26a")
-            elif missing > 0 or n_live == 0:
-                self.health_chip.setText(f"Cluster: Degraded ({n_live} DNs)")
-                self.health_chip.setStyleSheet("padding:2px 8px;border-radius:4px;background:#471d22;color:#ff8f99")
-            else:
-                self.health_chip.setText(f"Cluster: Healthy · {n_live} DNs")
-                self.health_chip.setStyleSheet("padding:2px 8px;border-radius:4px;background:#1e3a2f;color:#7ee2a8")
+        self.run(work, self._apply_health_chip, err=lambda _: self.health_chip.setText("Cluster: Offline"))
 
-        self.run(work, ok, err=lambda _: self.health_chip.setText("Cluster: Offline"))
+    def _check_connection_alive(self):
+        if self._closed or self.fs is None or self._health_in_flight:
+            return
+        fs = self.fs
+        p = self.current_profile()
+        live_jmx = p.port != 1 and self.fs_factory is make_fs
+        self._health_in_flight = True
+
+        def work(_):
+            tr = getattr(fs, "t", None)
+            if tr is not None and hasattr(tr, "url"):
+                try:
+                    r = requests.get(tr.url("/", "GETFILESTATUS"), timeout=3, allow_redirects=False)
+                except requests.RequestException as e:
+                    raise ConnectionFailed(f"HDFS unreachable ({e.__class__.__name__})") from e
+                if r.status_code >= 400:
+                    try:
+                        body = r.json()
+                    except ValueError:
+                        body = None
+                    r.close()
+                    raise from_remote(r.status_code, body)
+                r.close()
+            else:
+                fs.stat("/")
+
+            if not live_jmx:
+                return None
+            try:
+                jr = requests.get(f"{p.webhdfs_url}/jmx?qry=Hadoop:service=NameNode,name=NameNodeInfo", timeout=3)
+                jr.raise_for_status()
+                beans = jr.json().get("beans") or []
+                if not beans:
+                    return None
+                b = beans[0]
+                live = json.loads(b["LiveNodes"]) if isinstance(b.get("LiveNodes"), str) else (b.get("LiveNodes") or {})
+                return bool(b.get("Safemode")), len(live), int(b.get("NumberOfMissingBlocks", 0))
+            except requests.RequestException as e:
+                raise ConnectionFailed(f"NameNode unreachable ({e.__class__.__name__})") from e
+
+        t = Task(work)
+        self._mgr_tasks.add(t)
+
+        def on_ok(res):
+            self._mgr_tasks.discard(t)
+            self._health_in_flight = False
+            if not self._closed and self.fs is fs:
+                self._apply_health_chip(res)
+
+        def on_err(e):
+            self._mgr_tasks.discard(t)
+            self._health_in_flight = False
+            if not self._closed and self.fs is fs and isinstance(e, (ConnectionFailed, requests.RequestException)):
+                self._handle_connection_lost(str(e))
+
+        t.signals.ok.connect(on_ok)
+        t.signals.err.connect(on_err)
+        self._mgr_pool.start(t)
+
+    def _handle_connection_lost(self, reason: str):
+        if self._closed or self.fs is None:
+            return
+        self._health_timer.stop()
+        self.transfers.cancel_all_active()
+        sess = getattr(getattr(self.fs, "t", None), "session", None)
+        if sess is not None:
+            try:
+                sess.close()
+            except Exception:
+                pass
+        self.fs = None
+        self.hdfs_tree.clear()
+        self.hdfs_path_edit.setText("/")
+        self.status.setText("● Connection lost")
+        self.status.setStyleSheet("color:#ff6b6b;border:none;font-weight:bold")
+        self.health_chip.setText("Cluster: Offline")
+        self.health_chip.setStyleSheet("padding:2px 8px;border-radius:4px;background:#471d22;color:#ff8f99")
+        self.banner.setText(f"Connection lost: {reason} — Start the cluster/container and click Connect.")
+        self.banner.setStyleSheet("background:#7f1d1d;color:#fecaca;padding:4px 8px;font-weight:bold")
+        self.banner.show()
+        self._update_button_states()
+        self._update_status_bar()
+        p = self.current_profile()
+        self.terminal.append_error(f"[connection lost] {p.name}: {reason}")
+        self._record_feed(f"Connection lost: {p.name} ({reason})", "error")
+        self._record_memo("connection", f"Connection lost: {p.name}", detail=reason, outcome="error", tool="HDFS", target=p.webhdfs_url)
+        self.log(f"Connection lost: {reason}", "error")
 
     def connect_(self):
         p = self.current_profile()
@@ -766,6 +864,8 @@ class MainWindow(QMainWindow):
             return fs
 
         def ok(fs):
+            self.banner.setText("NameNode is in safe mode: writes will fail until DataNodes register.")
+            self.banner.setStyleSheet("background:#ffb300;color:black;padding:4px")
             self.banner.hide()
             self.fs = fs
             tname = getattr(fs.t, "transport_name", type(fs.t).__name__)
@@ -778,6 +878,7 @@ class MainWindow(QMainWindow):
             self._update_button_states()
             self.refresh()
             self._refresh_health()
+            self._health_timer.start()
 
         self.run(work, ok, f"Connect to {p.name}",
                  err=lambda e: (self.terminal.append_error(f"[connect failed] {p.name}: {e}"),
@@ -787,6 +888,7 @@ class MainWindow(QMainWindow):
     def disconnect_(self):
         if self.fs is None:
             return
+        self._health_timer.stop()
         self.transfers.cancel_all_active()
         sess = getattr(getattr(self.fs, "t", None), "session", None)
         if sess is not None:
