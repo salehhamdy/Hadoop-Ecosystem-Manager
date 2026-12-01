@@ -15,6 +15,7 @@ from .widgets import set_role
 
 _STATUS_COLOR = {
     "Running": "#34d399",
+    "Available": "#34d399",
     "Degraded": "#fbbf24",
     "Stopped": "#9aa3af",
     "Error": "#ff6b6b",
@@ -23,6 +24,7 @@ _STATUS_COLOR = {
 
 _DOT_COLOR = {
     "Running": "#34d399",
+    "Available": "#34d399",
     "Degraded": "#fbbf24",
     "Stopped": "#6b7280",
     "Error": "#ff6b6b",
@@ -37,6 +39,29 @@ PRIMARY_SERVICES: tuple[tuple[str, str, str, int | None, str | None], ...] = (
     ("Airflow", "Airflow", "Airflow", 8088, "airflow-webserver"),
     ("Jupyter", "Jupyter", "Other / Custom", 8888, "jupyter"),
 )
+
+# All 16 Hadoop ecosystem services + Jupyter for Full Dash (modeled after Main.dc.html)
+FULL_SERVICES: tuple[tuple[str, str, str, int | None, str | None], ...] = (
+    ("HDFS", "HDFS", "HDFS", 9870, "namenode"),
+    ("YARN", "YARN", "YARN", 8088, "resourcemanager"),
+    ("MapReduce", "MapReduce", "MapReduce", 19888, None),
+    ("Hive", "Hive", "Hive", 10002, "hive-server"),
+    ("Spark", "Spark", "Spark", 8080, "spark-master"),
+    ("HBase", "HBase", "HBase", 16010, "hbase-master"),
+    ("Kafka", "Kafka", "Kafka", 8085, "kafka"),
+    ("ZooKeeper", "ZooKeeper", "ZooKeeper", 2181, "zookeeper"),
+    ("Sqoop", "Sqoop", "Sqoop", None, None),
+    ("Flume", "Flume", "Flume", None, None),
+    ("Oozie", "Oozie", "Oozie", 11000, None),
+    ("Pig", "Pig", "Pig", None, None),
+    ("Impala", "Impala", "Impala", 25000, None),
+    ("Presto / Trino", "Presto / Trino", "Presto / Trino", 8080, "trino"),
+    ("Airflow", "Airflow", "Airflow", 8088, "airflow-webserver"),
+    ("Ambari / Cloudera Manager", "Ambari / CM", "Ambari / Cloudera Manager", 8080, None),
+    ("Jupyter", "Jupyter", "Other / Custom", 8888, "jupyter"),
+)
+
+_CLI_ONLY_TOOLS = frozenset({"Sqoop", "Pig"})
 
 OTHER_TOOLS: tuple[str, ...] = tuple(
     t for t in TOOLS if t not in {"HDFS", "Spark", "Kafka", "Airflow", "Other / Custom"}
@@ -74,8 +99,8 @@ _CUSTOM_TILE_QSS = (
 )
 
 _BAR_QSS = (
-    "QProgressBar{background:#2c313a;border:none;border-radius:3px;max-height:6px;min-height:6px;text-align:center;}"
-    "QProgressBar::chunk{background:#4f8cff;border-radius:3px;}"
+    "QProgressBar{background:#2c313a;border:none;border-radius:4px;max-height:8px;min-height:8px;text-align:center;}"
+    "QProgressBar::chunk{background:#4f8cff;border-radius:4px;}"
 )
 
 _TABLE_QSS = (
@@ -171,7 +196,7 @@ class _MetricCard(QFrame):
         lay.addWidget(_lbl_header(title))
 
         self.big_lbl = QLabel("--")
-        self.big_lbl.setStyleSheet("color:#e8eaed;font-size:21px;font-weight:bold;border:none;")
+        self.big_lbl.setStyleSheet("color:#e8eaed;font-size:24px;font-weight:bold;border:none;")
         lay.addWidget(self.big_lbl)
 
         self.bar: QProgressBar | None = None
@@ -191,7 +216,7 @@ class _MetricCard(QFrame):
 
     def set_metric(self, big: str, sub: str, pct: int | None = None, color: str = "#e8eaed"):
         self.big_lbl.setText(big)
-        self.big_lbl.setStyleSheet(f"color:{color};font-size:21px;font-weight:bold;border:none;")
+        self.big_lbl.setStyleSheet(f"color:{color};font-size:24px;font-weight:bold;border:none;")
         self.sub_lbl.setText(sub)
         if self.bar is not None and pct is not None:
             self.bar.setValue(max(0, min(100, int(pct))))
@@ -236,12 +261,14 @@ class DashboardTab(QWidget):
     open_url_requested = Signal(str)
     rerun_command_requested = Signal(str, dict, str)  # cmd_id, params, cli
 
-    def __init__(self, run_async, profile_provider, is_live_provider, transfers_provider=None, parent=None):
+    def __init__(self, run_async, profile_provider, is_live_provider, transfers_provider=None, full_mode: bool = False, parent=None):
         super().__init__(parent)
         self._run_async = run_async
         self._profile = profile_provider
         self._is_live = is_live_provider
         self._transfers_provider = transfers_provider or (lambda: [])
+        self.full_mode = bool(full_mode)
+        self._tracked_services = FULL_SERVICES if self.full_mode else PRIMARY_SERVICES
         self.setObjectName("dashTab")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setAutoFillBackground(True)
@@ -292,7 +319,8 @@ class DashboardTab(QWidget):
 
         left = QVBoxLayout()
         left.setSpacing(2)
-        title = QLabel("<b>Hadoop Ecosystem Dashboard</b>")
+        title_txt = "Hadoop Ecosystem — Full Dashboard" if self.full_mode else "Hadoop Ecosystem Dashboard"
+        title = QLabel(f"<b>{title_txt}</b>")
         title.setStyleSheet("color:#e8eaed;font-size:18px;border:none;")
         self.subtitle_lbl = QLabel("Cluster overview · click Refresh to inspect services")
         self.subtitle_lbl.setStyleSheet("color:#9aa3af;font-size:12px;border:none;")
@@ -303,7 +331,7 @@ class DashboardTab(QWidget):
         self.updated_lbl = QLabel("Updated --")
         self.updated_lbl.setStyleSheet("color:#9aa3af;font-size:12px;border:none;")
         self.auto_refresh_box = QComboBox()
-        self.auto_refresh_box.addItems(["Auto: Off", "Auto: 15s", "Auto: 30s"])
+        self.auto_refresh_box.addItems(["Auto: Off", "Auto: 5s", "Auto: 15s", "Auto: 30s"])
         self.auto_refresh_box.setToolTip("Auto-refresh interval (pauses automatically when Dashboard tab is hidden)")
         self.auto_refresh_box.currentIndexChanged.connect(lambda _: self._reschedule_timer())
 
@@ -328,48 +356,78 @@ class DashboardTab(QWidget):
         v.setSpacing(10)
 
         top = QHBoxLayout()
-        top.addWidget(_lbl_header("Services · Bigdata-Lab & Ecosystem"))
+        top.addWidget(_lbl_header("Services" if self.full_mode else "Services · Bigdata-Lab & Ecosystem"))
         top.addStretch()
-        self.other_toggle_btn = QPushButton(f"Other ecosystem tools ({len(OTHER_TOOLS)}) ▸")
-        self.other_toggle_btn.setCheckable(True)
-        self.other_toggle_btn.setFlat(True)
-        self.other_toggle_btn.setCursor(Qt.PointingHandCursor)
-        self.other_toggle_btn.setStyleSheet("color:#9aa3af;font-size:12px;border:none;padding:2px 6px;")
-        self.other_toggle_btn.toggled.connect(self._toggle_other_tools)
-        top.addWidget(self.other_toggle_btn)
-        v.addLayout(top)
 
         self.service_tiles: dict[str, _ServiceTile] = {}
-        grid = QGridLayout()
-        grid.setSpacing(10)
-        for col, (key, title, target_tool, port, container) in enumerate(PRIMARY_SERVICES):
-            tile = _ServiceTile(key, title, target_tool)
-            tile.clicked.connect(self.switch_tool_requested.emit)
-            tile.setContextMenuPolicy(Qt.CustomContextMenu)
-            tile.customContextMenuRequested.connect(
-                lambda pos, t=tile, p=port, c=container: self._open_tile_menu(t, pos, p, c)
-            )
-            grid.addWidget(tile, 0, col)
-            self.service_tiles[key] = tile
-        v.addLayout(grid)
+        self.other_toggle_btn: QPushButton | None = None
+        self.other_grid_box: QWidget | None = None
 
-        self.other_grid_box = QWidget()
-        self.other_grid_box.setStyleSheet("background:transparent;border:none;")
-        og = QGridLayout(self.other_grid_box)
-        og.setContentsMargins(0, 4, 0, 0)
-        og.setSpacing(10)
-        other_items = list(OTHER_TOOLS) + ["Custom"]
-        for i, tool_name in enumerate(other_items):
-            is_custom = tool_name == "Custom"
-            target = "Other / Custom" if is_custom else tool_name
-            tile = _ServiceTile(tool_name, tool_name, target, dashed=is_custom)
-            if not is_custom:
-                tile.set_state("Not detected", "Click to manage CLI")
-            tile.clicked.connect(self.switch_tool_requested.emit)
-            og.addWidget(tile, i // 5, i % 5)
-            self.service_tiles[tool_name] = tile
-        self.other_grid_box.hide()
-        v.addWidget(self.other_grid_box)
+        if self.full_mode:
+            v.addLayout(top)
+            grid = QGridLayout()
+            grid.setSpacing(10)
+            cols = 6
+            for idx, (key, title, target_tool, port, container) in enumerate(FULL_SERVICES):
+                tile = _ServiceTile(key, title, target_tool)
+                if key in _CLI_ONLY_TOOLS:
+                    tile.set_state("Available", "CLI tool")
+                elif key not in {"HDFS", "Spark", "Kafka", "Airflow", "Jupyter"}:
+                    tile.set_state("Not detected", "Click to manage CLI")
+                tile.clicked.connect(self.switch_tool_requested.emit)
+                tile.setContextMenuPolicy(Qt.CustomContextMenu)
+                tile.customContextMenuRequested.connect(
+                    lambda pos, t=tile, p=port, c=container: self._open_tile_menu(t, pos, p, c)
+                )
+                grid.addWidget(tile, idx // cols, idx % cols)
+                self.service_tiles[key] = tile
+            custom_tile = _ServiceTile("Custom", "Custom", "Other / Custom", dashed=True)
+            custom_tile.clicked.connect(self.switch_tool_requested.emit)
+            c_idx = len(FULL_SERVICES)
+            grid.addWidget(custom_tile, c_idx // cols, c_idx % cols)
+            self.service_tiles["Custom"] = custom_tile
+            v.addLayout(grid)
+        else:
+            self.other_toggle_btn = QPushButton(f"Other ecosystem tools ({len(OTHER_TOOLS)}) ▸")
+            self.other_toggle_btn.setCheckable(True)
+            self.other_toggle_btn.setFlat(True)
+            self.other_toggle_btn.setCursor(Qt.PointingHandCursor)
+            self.other_toggle_btn.setStyleSheet("color:#9aa3af;font-size:12px;border:none;padding:2px 6px;")
+            self.other_toggle_btn.toggled.connect(self._toggle_other_tools)
+            top.addWidget(self.other_toggle_btn)
+            v.addLayout(top)
+
+            grid = QGridLayout()
+            grid.setSpacing(10)
+            for col, (key, title, target_tool, port, container) in enumerate(PRIMARY_SERVICES):
+                tile = _ServiceTile(key, title, target_tool)
+                tile.clicked.connect(self.switch_tool_requested.emit)
+                tile.setContextMenuPolicy(Qt.CustomContextMenu)
+                tile.customContextMenuRequested.connect(
+                    lambda pos, t=tile, p=port, c=container: self._open_tile_menu(t, pos, p, c)
+                )
+                grid.addWidget(tile, 0, col)
+                self.service_tiles[key] = tile
+            v.addLayout(grid)
+
+            self.other_grid_box = QWidget()
+            self.other_grid_box.setStyleSheet("background:transparent;border:none;")
+            og = QGridLayout(self.other_grid_box)
+            og.setContentsMargins(0, 4, 0, 0)
+            og.setSpacing(10)
+            other_items = list(OTHER_TOOLS) + ["Custom"]
+            for i, tool_name in enumerate(other_items):
+                is_custom = tool_name == "Custom"
+                target = "Other / Custom" if is_custom else tool_name
+                tile = _ServiceTile(tool_name, tool_name, target, dashed=is_custom)
+                if not is_custom:
+                    tile.set_state("Available" if tool_name in _CLI_ONLY_TOOLS else "Not detected",
+                                   "CLI tool" if tool_name in _CLI_ONLY_TOOLS else "Click to manage CLI")
+                tile.clicked.connect(self.switch_tool_requested.emit)
+                og.addWidget(tile, i // 5, i % 5)
+                self.service_tiles[tool_name] = tile
+            self.other_grid_box.hide()
+            v.addWidget(self.other_grid_box)
 
         root.addWidget(card)
 
@@ -438,10 +496,12 @@ class DashboardTab(QWidget):
     def set_connection_info(self, profile_name: str, user: str, transport: str, connected: bool):
         conn_txt = f"Connected ({transport})" if connected else "Disconnected"
         reachable = sum(
-            1 for k, *_ in PRIMARY_SERVICES if self.service_tiles[k].status_lbl.text() == "Running"
+            1 for k, *_ in self._tracked_services
+            if self.service_tiles[k].status_lbl.text() in ("Running", "Available")
         )
+        scope = "services" if self.full_mode else "configured services"
         self.subtitle_lbl.setText(
-            f"{profile_name} · user: {user} · {conn_txt} · {reachable} of {len(PRIMARY_SERVICES)} configured services reachable"
+            f"{profile_name} · user: {user} · {conn_txt} · {reachable} of {len(self._tracked_services)} {scope} reachable"
         )
 
     def set_recent_feed(self, entries: list[dict]):
@@ -535,7 +595,7 @@ class DashboardTab(QWidget):
     # -- internal helpers -----------------------------------------------------
     def _auto_interval_ms(self) -> int:
         idx = self.auto_refresh_box.currentIndex()
-        return {1: 15_000, 2: 30_000}.get(idx, 0)
+        return {1: 5_000, 2: 15_000, 3: 30_000}.get(idx, 0)
 
     def _reschedule_timer(self):
         self._timer.stop()
@@ -712,10 +772,14 @@ class DashboardTab(QWidget):
             self._set_empty_row(self.pipelines_table, msg)
 
         p = self._profile()
-        reachable = sum(1 for k, *_ in PRIMARY_SERVICES if self.service_tiles[k].status_lbl.text() == "Running")
+        reachable = sum(
+            1 for k, *_ in self._tracked_services
+            if self.service_tiles[k].status_lbl.text() in ("Running", "Available")
+        )
+        scope = "services" if self.full_mode else "configured services"
         dc_note = f" · {res['docker_running']}/{res['docker_count']} containers" if res.get("docker_count") else ""
         self.subtitle_lbl.setText(
-            f"{p.name} · user: {p.user} · {reachable} of {len(PRIMARY_SERVICES)} configured services reachable{dc_note}"
+            f"{p.name} · user: {p.user} · {reachable} of {len(self._tracked_services)} {scope} reachable{dc_note}"
         )
         self.updated_lbl.setText(f"Updated {datetime.datetime.now().strftime('%H:%M:%S')}")
 

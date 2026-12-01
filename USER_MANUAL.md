@@ -168,8 +168,10 @@ When you change **Tool** in the Command Panel away from `HDFS`, the middle pane 
 
 Switch to the **Dashboard** tab for a full-page overview of your cluster:
 
-- **Header**: Active profile/user/transport summary, reachable service count, last-updated timestamp, **Auto-refresh** (`Off`, `15s`, `30s` — automatically pauses when the Dashboard tab is hidden), **Test connection**, **Run command (`Ctrl+K`)**, and **Refresh**.
-- **Services**: Live status tiles for **HDFS**, **Spark**, **Kafka**, **Airflow**, and **Jupyter**, plus an expandable **Other ecosystem tools (12)** grid and dashed **Custom** tile.
+- **Header**: Active profile/user/transport summary, reachable service count, last-updated timestamp, **Auto-refresh** (`Off`, `5s`, `15s`, `30s` — automatically pauses when the tab is hidden), **Test connection**, **Run command (`Ctrl+K`)**, and **Refresh**.
+- **Two Dashboard tabs**:
+  - **Dashboard Conc**: Concise view showing the 5 core services (`HDFS`, `Spark`, `Kafka`, `Airflow`, `Jupyter`) plus a collapsible **Other ecosystem tools (12)** drawer.
+  - **Full Dash**: Expanded ecosystem view showing all **16 Hadoop ecosystem services + Jupyter + Custom** in one unified grid by default.
   - **Left-click** any tile to jump to that tool in **Workspace**.
   - **Right-click** any tile to **Manage in Workspace**, **Open Web UI**, or run Docker **Start / Stop / Restart / View logs**.
 - **Key Metrics**: 4 clickable summary cards (**HDFS capacity**, **Spark cluster**, **Kafka**, **Airflow**) with progress bars and status colors paired with text labels.

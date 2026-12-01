@@ -12,7 +12,7 @@ import requests
 from PySide6.QtCore import QDir, QSettings, Qt, QThreadPool, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-                               QFileDialog, QFileSystemModel, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
+                               QFileDialog, QFileSystemModel, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
                                QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
                                QSplitter, QStackedWidget, QStyle, QTabWidget, QTextEdit, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
@@ -25,13 +25,14 @@ from ..diagnostics import run_checks
 from ..ecosystem import ALL_BY_ID
 from ..logger import AppLogger
 from ..memo import MemoStore, default_memo_dir
-from ..profile import load_profiles, make_fs
+from ..profile import load_profiles, make_fs, save_profiles
 from .branding import logo_icon, logo_label, set_windows_app_id
 from .command_panel import CommandPalette, CommandPanel, PermWidget
 from .dashboard_tab import DashboardTab
 from .docker_tab import DockerTab
 from .memo_tab import MemoDirectoryTab
 from .preview import DOC_EXTS, FilePreviewDialog, PREVIEW_DOC_LIMIT, PREVIEW_TEXT_LIMIT
+from .settings_tab import SettingsTab
 from .terminal_widget import TerminalWidget
 from .tool_workspace import ToolManagerWidget, _CompactStack
 from .widgets import (APP_QSS, DroppableHdfsTree, DroppableHostTree, ResultTable, TransferCancelled, TransfersPanel,
@@ -41,6 +42,53 @@ from .workers import Task
 PROTECTED = {"/", "/user", "/tmp"}
 COLORS = {"info": "#cbd5e1", "ok": "#4ec97b", "error": "#ff6b6b"}
 human = format_size
+
+
+class _DismissibleBanner(QFrame):
+    """Top alert banner with a close (×) button and QLabel-compatible text() / setText() API."""
+
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(parent)
+        self.setObjectName("alertBanner")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(10, 4, 6, 4)
+        lay.setSpacing(8)
+        self._label = QLabel(text)
+        self._label.setWordWrap(True)
+        self._label.setStyleSheet("background:transparent;border:none;padding:0;")
+        self.close_btn = QPushButton("×")
+        self.close_btn.setToolTip("Dismiss message")
+        self.close_btn.setAccessibleName("Close alert banner")
+        self.close_btn.setFixedSize(22, 22)
+        self.close_btn.setCursor(Qt.PointingHandCursor)
+        self.close_btn.clicked.connect(self.hide)
+        lay.addWidget(self._label, 1)
+        lay.addWidget(self.close_btn, 0, Qt.AlignVCenter)
+        self.set_theme("warn")
+
+    def text(self) -> str:
+        return self._label.text()
+
+    def setText(self, text: str):
+        self._label.setText(text)
+
+    def set_theme(self, kind: str = "warn"):
+        if kind == "error":
+            self.setStyleSheet(
+                "QFrame#alertBanner{background:#7f1d1d;border-radius:4px;}"
+                "QFrame#alertBanner QLabel{color:#fecaca;font-weight:bold;background:transparent;border:none;}"
+                "QFrame#alertBanner QPushButton{background:transparent;color:#fecaca;border:1px solid #b91c1c;"
+                "border-radius:3px;font-weight:bold;padding:0;}"
+                "QFrame#alertBanner QPushButton:hover{background:#991b1b;color:#ffffff;}"
+            )
+        else:
+            self.setStyleSheet(
+                "QFrame#alertBanner{background:#ffb300;border-radius:4px;}"
+                "QFrame#alertBanner QLabel{color:#111827;font-weight:500;background:transparent;border:none;}"
+                "QFrame#alertBanner QPushButton{background:transparent;color:#111827;border:1px solid #b45309;"
+                "border-radius:3px;font-weight:bold;padding:0;}"
+                "QFrame#alertBanner QPushButton:hover{background:#d97706;color:#ffffff;}"
+            )
 
 
 class _HdfsTreeItem(QTreeWidgetItem):
@@ -134,8 +182,7 @@ class MainWindow(QMainWindow):
         bar.addWidget(self.status)
         lay.addLayout(bar)
 
-        self.banner = QLabel("NameNode is in safe mode: writes will fail until DataNodes register.")
-        self.banner.setStyleSheet("background:#ffb300;color:black;padding:4px")
+        self.banner = _DismissibleBanner("NameNode is in safe mode: writes will fail until DataNodes register.")
         self.banner.hide()
         lay.addWidget(self.banner)
 
@@ -370,18 +417,29 @@ class MainWindow(QMainWindow):
         self.vert_split.setStretchFactor(1, 1)
         self.vert_split.setSizes([580, 220])
 
+        self._startup_tab_name = "Workspace"
+        self._heartbeat_ms = 5000
         self.dashboard_tab = DashboardTab(
             run_async=self._run_manager_async,
             profile_provider=self.current_profile,
             is_live_provider=lambda: bool(self.current_profile().docker) or self.fs_factory is make_fs,
             transfers_provider=self.transfers.active_transfers,
+            full_mode=False,
         )
-        self.dashboard_tab.switch_tool_requested.connect(self._switch_from_dashboard)
-        self.dashboard_tab.test_connection_requested.connect(self._test_connection_from_dashboard)
-        self.dashboard_tab.open_palette_requested.connect(self.open_palette)
-        self.dashboard_tab.container_action_requested.connect(self._container_action)
-        self.dashboard_tab.open_url_requested.connect(lambda u: QDesktopServices.openUrl(QUrl(u)))
-        self.dashboard_tab.rerun_command_requested.connect(self._rerun_from_dashboard)
+        self.full_dashboard_tab = DashboardTab(
+            run_async=self._run_manager_async,
+            profile_provider=self.current_profile,
+            is_live_provider=lambda: bool(self.current_profile().docker) or self.fs_factory is make_fs,
+            transfers_provider=self.transfers.active_transfers,
+            full_mode=True,
+        )
+        for dash in (self.dashboard_tab, self.full_dashboard_tab):
+            dash.switch_tool_requested.connect(self._switch_from_dashboard)
+            dash.test_connection_requested.connect(self._test_connection_from_dashboard)
+            dash.open_palette_requested.connect(self.open_palette)
+            dash.container_action_requested.connect(self._container_action)
+            dash.open_url_requested.connect(lambda u: QDesktopServices.openUrl(QUrl(u)))
+            dash.rerun_command_requested.connect(self._rerun_from_dashboard)
 
         self.docker_tab = DockerTab(
             run_async=self._run_manager_async,
@@ -392,12 +450,18 @@ class MainWindow(QMainWindow):
         self.docker_tab.use_container_requested.connect(self._use_container_from_docker)
 
         self.memo_tab = MemoDirectoryTab(self.memo)
+        self.settings_tab = SettingsTab(self.profiles, self.memo.dir_path, self.logger.path)
+        self.settings_tab.profile_saved.connect(self._on_profile_saved)
+        self.settings_tab.settings_applied.connect(self._on_settings_applied)
+        self.settings_tab.reset_requested.connect(self._on_settings_reset)
 
         self.view_tabs = QTabWidget()
         self.view_tabs.addTab(self.vert_split, "Workspace")
-        self.view_tabs.addTab(self.dashboard_tab, "Dashboard")
+        self.view_tabs.addTab(self.dashboard_tab, "Dashboard Conc")
+        self.view_tabs.addTab(self.full_dashboard_tab, "Full Dash")
         self.view_tabs.addTab(self.docker_tab, "Docker")
         self.view_tabs.addTab(self.memo_tab, "MemoDirectory")
+        self.view_tabs.addTab(self.settings_tab, "Settings")
         self.view_tabs.currentChanged.connect(self._on_view_tab_changed)
         lay.addWidget(self.view_tabs, 1)
 
@@ -491,6 +555,20 @@ class MainWindow(QMainWindow):
         last_compose = s.value("docker_compose_file", "")
         if last_compose and os.path.isfile(last_compose):
             self.docker_tab.compose_edit.setText(last_compose)
+        hb = s.value("heartbeat_ms", 5000, type=int)
+        self._heartbeat_ms = hb if hb in (0, 5000, 10000, 30000) else 5000
+        if self._heartbeat_ms > 0:
+            self._health_timer.setInterval(self._heartbeat_ms)
+        ar = s.value("dashboard_auto_refresh", 0, type=int)
+        if 0 <= ar < self.dashboard_tab.auto_refresh_box.count():
+            self.dashboard_tab.auto_refresh_box.setCurrentIndex(ar)
+            self.full_dashboard_tab.auto_refresh_box.setCurrentIndex(ar)
+        st_tab = s.value("startup_tab", "Workspace", type=str)
+        self._startup_tab_name = st_tab or "Workspace"
+        for i in range(self.view_tabs.count()):
+            if self.view_tabs.tabText(i) == self._startup_tab_name:
+                self.view_tabs.setCurrentIndex(i)
+                break
 
     def _save_settings(self):
         if not self._use_settings:
@@ -505,6 +583,9 @@ class MainWindow(QMainWindow):
         s.setValue("host_dir", self.host_model.rootPath())
         s.setValue("recent_commands", self.cmd_panel.recent_commands())
         s.setValue("docker_compose_file", self.docker_tab.compose_edit.text().strip())
+        s.setValue("heartbeat_ms", self._heartbeat_ms)
+        s.setValue("dashboard_auto_refresh", self.dashboard_tab.auto_refresh_box.currentIndex())
+        s.setValue("startup_tab", self._startup_tab_name)
 
     # -- host & hdfs filtering ------------------------------------------------
     def _apply_host_filter(self, parent_idx):
@@ -663,7 +744,7 @@ class MainWindow(QMainWindow):
             self.log(f"{label or 'Error'}: {e}" + (f" — {hint}" if hint else ""), "error")
             if type(e).__name__ == "SafeMode":
                 self.banner.setText("NameNode is in safe mode: writes will fail until DataNodes register.")
-                self.banner.setStyleSheet("background:#ffb300;color:black;padding:4px")
+                self.banner.set_theme("warn")
                 self.banner.show()
             elif isinstance(e, ConnectionFailed) and self.fs is not None:
                 self._handle_connection_lost(str(e))
@@ -689,6 +770,7 @@ class MainWindow(QMainWindow):
         self._health_timer.stop()
         self._save_settings()
         self.dashboard_tab.stop_refresh()
+        self.full_dashboard_tab.stop_refresh()
         if self.preview_dialog is not None:
             self.preview_dialog.close()
         self.transfers.cancel_all_active()
@@ -758,12 +840,15 @@ class MainWindow(QMainWindow):
         if safe:
             self.health_chip.setText("Cluster: Safe Mode")
             self.health_chip.setStyleSheet("padding:2px 8px;border-radius:4px;background:#3f3216;color:#ffd26a")
-        elif missing > 0 or n_live == 0:
-            self.health_chip.setText(f"Cluster: Degraded ({n_live} DNs)")
-            self.health_chip.setStyleSheet("padding:2px 8px;border-radius:4px;background:#471d22;color:#ff8f99")
         else:
-            self.health_chip.setText(f"Cluster: Healthy · {n_live} DNs")
-            self.health_chip.setStyleSheet("padding:2px 8px;border-radius:4px;background:#1e3a2f;color:#7ee2a8")
+            if "safe mode" in self.banner.text().lower():
+                self.banner.hide()
+            if missing > 0 or n_live == 0:
+                self.health_chip.setText(f"Cluster: Degraded ({n_live} DNs)")
+                self.health_chip.setStyleSheet("padding:2px 8px;border-radius:4px;background:#471d22;color:#ff8f99")
+            else:
+                self.health_chip.setText(f"Cluster: Healthy · {n_live} DNs")
+                self.health_chip.setStyleSheet("padding:2px 8px;border-radius:4px;background:#1e3a2f;color:#7ee2a8")
 
     def _refresh_health(self):
         p = self.current_profile()
@@ -860,7 +945,7 @@ class MainWindow(QMainWindow):
         self.health_chip.setText("Cluster: Offline")
         self.health_chip.setStyleSheet("padding:2px 8px;border-radius:4px;background:#471d22;color:#ff8f99")
         self.banner.setText(f"Connection lost: {reason} — Start the cluster/container and click Connect.")
-        self.banner.setStyleSheet("background:#7f1d1d;color:#fecaca;padding:4px 8px;font-weight:bold")
+        self.banner.set_theme("error")
         self.banner.show()
         self._update_button_states()
         self._update_status_bar()
@@ -880,7 +965,7 @@ class MainWindow(QMainWindow):
 
         def ok(fs):
             self.banner.setText("NameNode is in safe mode: writes will fail until DataNodes register.")
-            self.banner.setStyleSheet("background:#ffb300;color:black;padding:4px")
+            self.banner.set_theme("warn")
             self.banner.hide()
             self.fs = fs
             tname = getattr(fs.t, "transport_name", type(fs.t).__name__)
@@ -893,7 +978,9 @@ class MainWindow(QMainWindow):
             self._update_button_states()
             self.refresh()
             self._refresh_health()
-            self._health_timer.start()
+            if self._heartbeat_ms > 0:
+                self._health_timer.setInterval(self._heartbeat_ms)
+                self._health_timer.start()
 
         self.run(work, ok, f"Connect to {p.name}",
                  err=lambda e: (self.terminal.append_error(f"[connect failed] {p.name}: {e}"),
@@ -1049,10 +1136,12 @@ class MainWindow(QMainWindow):
         if self.fs:
             tname = getattr(self.fs.t, "transport_name", type(self.fs.t).__name__)
             self.conn_status.setText(f"{tname} · {p.webhdfs_url}")
-            self.dashboard_tab.set_connection_info(p.name, p.user, tname, True)
+            for dash in (self.dashboard_tab, self.full_dashboard_tab):
+                dash.set_connection_info(p.name, p.user, tname, True)
         else:
             self.conn_status.setText(f"Disconnected · {p.webhdfs_url}")
-            self.dashboard_tab.set_connection_info(p.name, p.user, "Disconnected", False)
+            for dash in (self.dashboard_tab, self.full_dashboard_tab):
+                dash.set_connection_info(p.name, p.user, "Disconnected", False)
 
     # -- palette, terminal, guide, commands -----------------------------------
     def open_palette(self):
@@ -1155,15 +1244,72 @@ class MainWindow(QMainWindow):
 
     def _on_view_tab_changed(self, _idx: int):
         cur = self.view_tabs.currentWidget()
-        is_dash = cur is self.dashboard_tab
-        if is_dash:
-            self._update_status_bar()
-            self.dashboard_tab.set_recent_feed(self._activity_feed)
-        self.dashboard_tab.on_tab_visible(is_dash)
+        for dash in (self.dashboard_tab, self.full_dashboard_tab):
+            is_dash = cur is dash
+            if is_dash:
+                self._update_status_bar()
+                dash.set_recent_feed(self._activity_feed)
+            dash.on_tab_visible(is_dash)
         if cur is self.docker_tab:
             self.docker_tab.refresh()
         if cur is self.memo_tab:
             self.memo_tab.refresh()
+        if cur is self.settings_tab:
+            self.settings_tab.sync_from_state(
+                self.profile_box.currentIndex(),
+                self._heartbeat_ms,
+                self.dashboard_tab.auto_refresh_box.currentIndex(),
+                self._startup_tab_name,
+                self.docker_tab.compose_edit.text().strip(),
+                self.show_hidden_cb.isChecked(),
+            )
+
+    def _on_profile_saved(self, idx: int, fields: dict):
+        if not (0 <= idx < len(self.profiles)):
+            return
+        p = self.profiles[idx]
+        for k, v in fields.items():
+            if hasattr(p, k):
+                setattr(p, k, v)
+        if idx == self.profile_box.currentIndex():
+            self.user_edit.setText(p.user)
+        if self._use_settings:
+            try:
+                save_profiles(self.profiles)
+            except OSError as e:
+                self.log(f"Could not save profiles.json: {e}", "error")
+        self._update_status_bar()
+        self.log(f"Saved profile {p.name} ({p.host}:{p.port}, transport={p.transport})", "ok")
+        self._record_memo("decision", f"Updated profile: {p.name}", detail=f"{p.host}:{p.port} · httpfs:{p.httpfs_port} · user={p.user}", outcome="ok", tool="Settings")
+
+    def _on_settings_applied(self, payload: dict):
+        self._heartbeat_ms = int(payload.get("heartbeat_ms", 5000))
+        if self._heartbeat_ms > 0:
+            self._health_timer.setInterval(self._heartbeat_ms)
+            if self.fs is not None:
+                self._health_timer.start()
+        else:
+            self._health_timer.stop()
+        ar_idx = int(payload.get("auto_refresh_idx", 0))
+        for dash in (self.dashboard_tab, self.full_dashboard_tab):
+            if 0 <= ar_idx < dash.auto_refresh_box.count():
+                dash.auto_refresh_box.setCurrentIndex(ar_idx)
+        self._startup_tab_name = payload.get("startup_tab") or "Workspace"
+        cpath = (payload.get("compose_file") or "").strip()
+        if cpath:
+            self.docker_tab.compose_edit.setText(cpath)
+        self.show_hidden_cb.setChecked(bool(payload.get("show_hidden", False)))
+        self._save_settings()
+        self.log("Applied and saved application settings", "ok")
+
+    def _on_settings_reset(self):
+        self._on_settings_applied({
+            "heartbeat_ms": 5000,
+            "auto_refresh_idx": 0,
+            "startup_tab": "Workspace",
+            "compose_file": self.docker_tab.compose_edit.text().strip(),
+            "show_hidden": False,
+        })
 
     def _record_memo(self, entry_type: str, title: str, detail: str = "", outcome: str = "ok", tool: str = "", target: str = ""):
         if self._closed:
@@ -1196,6 +1342,7 @@ class MainWindow(QMainWindow):
         self._activity_feed.insert(0, entry)
         del self._activity_feed[30:]
         self.dashboard_tab.set_recent_feed(self._activity_feed)
+        self.full_dashboard_tab.set_recent_feed(self._activity_feed)
 
     def _switch_from_manager(self, tool: str):
         if tool == "HDFS" and self.cmd_panel.current_tool() == "HDFS":
@@ -1264,6 +1411,7 @@ class MainWindow(QMainWindow):
                 self.docker_tab.refresh()
                 self.tool_manager.refresh()
                 self.dashboard_tab.refresh()
+                self.full_dashboard_tab.refresh()
 
         def on_err(e):
             self.docker_tab.show_output(f"docker {action} {names_txt} (failed)", str(e))
@@ -1298,6 +1446,7 @@ class MainWindow(QMainWindow):
             self.docker_tab.refresh()
             self.tool_manager.refresh()
             self.dashboard_tab.refresh()
+            self.full_dashboard_tab.refresh()
 
         def on_err(e):
             self.docker_tab.show_output(f"docker compose {action} (failed)", str(e))
@@ -1494,6 +1643,7 @@ class MainWindow(QMainWindow):
     def _run_transfer(self, direction: str, src: str, dst: str, fn, on_ok=None, label="", on_done_any=None):
         row_id, cancel_ev = self.transfers.start_transfer(direction, src, dst)
         self.dashboard_tab.refresh_transfers_only()
+        self.full_dashboard_tab.refresh_transfers_only()
 
         def work(cb):
             def wrapped_cb(done, total):
@@ -1505,6 +1655,7 @@ class MainWindow(QMainWindow):
         def ok_cb(res):
             self.transfers.finish_transfer(row_id, "Done")
             self.dashboard_tab.refresh_transfers_only()
+            self.full_dashboard_tab.refresh_transfers_only()
             self._record_memo("transfer", f"{direction}: {os.path.basename(src) or src} → {dst}", detail=f"{src} → {dst}", outcome="ok", tool="HDFS", target=dst)
             if on_done_any:
                 on_done_any()
@@ -1518,6 +1669,7 @@ class MainWindow(QMainWindow):
                 "" if cancelled else str(e),
             )
             self.dashboard_tab.refresh_transfers_only()
+            self.full_dashboard_tab.refresh_transfers_only()
             self._record_memo(
                 "transfer",
                 f"{direction} {'cancelled' if cancelled else 'failed'}: {os.path.basename(src) or src}",
