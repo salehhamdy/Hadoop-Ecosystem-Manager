@@ -2,14 +2,22 @@
 import os
 
 from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
-                               QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtGui import QColor, QDesktopServices
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout,
+                               QHeaderView, QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QTableWidget,
+                               QTableWidgetItem, QVBoxLayout, QWidget)
 
+from ..autodiscover import detected_service_rows
 from .branding import logo_label
 from .widgets import set_role
 
 _CARD_QSS = "QFrame#settingsCard{background:#1d2026;border:1px solid #2c313a;border-radius:10px;}"
+_TABLE_QSS = (
+    "QTableWidget{background:#14161a;border:1px solid #2c313a;border-radius:6px;gridline-color:#262a33;}"
+    "QHeaderView::section{background:#181b20;color:#9aa3af;border:none;border-bottom:1px solid #2c313a;"
+    "padding:5px 8px;font-size:11px;font-weight:bold;}"
+    "QTableWidget::item{padding:4px 8px;border-bottom:1px solid #262a33;}"
+)
 _LBL_QSS = "color:#9aa3af;font-size:11px;font-weight:bold;letter-spacing:0.6px;background:transparent;border:none;"
 _TEXT_QSS = (
     "QCheckBox{color:#e8eaed;background:transparent;border:none;spacing:8px;}"
@@ -131,6 +139,26 @@ class SettingsTab(QWidget):
         self.save_profile_btn.clicked.connect(self._on_save_profile)
         prow.addWidget(self.save_profile_btn)
         prof_card.layout().addLayout(prow)
+
+        det_lbl = QLabel("AUTO-DETECTED CONTAINERS")
+        det_lbl.setStyleSheet(_LBL_QSS)
+        prof_card.layout().addWidget(det_lbl)
+
+        self.detected_table = QTableWidget(0, 4)
+        self.detected_table.setHorizontalHeaderLabels(["Service", "Container", "Port / Mapping", "State"])
+        self.detected_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.detected_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.detected_table.verticalHeader().setVisible(False)
+        self.detected_table.setShowGrid(False)
+        self.detected_table.setStyleSheet(_TABLE_QSS)
+        self.detected_table.setMinimumHeight(140)
+        self.detected_table.setMaximumHeight(220)
+        dhdr = self.detected_table.horizontalHeader()
+        dhdr.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        dhdr.setSectionResizeMode(1, QHeaderView.Stretch)
+        dhdr.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        dhdr.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        prof_card.layout().addWidget(self.detected_table)
         root.addWidget(prof_card)
 
         # -- Section 2: Monitoring & Dashboards -------------------------------
@@ -242,6 +270,31 @@ class SettingsTab(QWidget):
             self.transport_box.setCurrentIndex(t_idx)
         self.docker_cb.setChecked(bool(p.docker))
         self.nn_container_edit.setText(p.namenode_container)
+        self._render_detected_table(p)
+
+    def _render_detected_table(self, profile):
+        rows = detected_service_rows(profile)
+        self.detected_table.setRowCount(0)
+        if not rows:
+            self.detected_table.setRowCount(1)
+            it = QTableWidgetItem("No containers detected yet — click Auto-Detect Docker")
+            it.setForeground(QColor("#9aa3af"))
+            self.detected_table.setItem(0, 0, it)
+            for c in range(1, 4):
+                self.detected_table.setItem(0, c, QTableWidgetItem(""))
+            return
+        self.detected_table.setRowCount(len(rows))
+        for r, (svc, cname, port_txt, state) in enumerate(rows):
+            it_svc = QTableWidgetItem(svc)
+            it_svc.setForeground(QColor("#60a5fa"))
+            it_c = QTableWidgetItem(cname)
+            it_p = QTableWidgetItem(port_txt)
+            it_s = QTableWidgetItem(state)
+            it_s.setForeground(QColor("#34d399" if state == "running" else "#9aa3af"))
+            self.detected_table.setItem(r, 0, it_svc)
+            self.detected_table.setItem(r, 1, it_c)
+            self.detected_table.setItem(r, 2, it_p)
+            self.detected_table.setItem(r, 3, it_s)
 
     def _browse_compose(self):
         start_dir = os.path.dirname(self.compose_edit.text().strip()) or os.getcwd()

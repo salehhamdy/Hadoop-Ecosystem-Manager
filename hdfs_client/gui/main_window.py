@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QSplitter, QStackedWidget, QStyle, QTabWidget, QTextEdit, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
-from ..autodiscover import apply_discovery_to_profile, discover_docker_environment
+from ..autodiscover import apply_discovery_to_profile, detected_containers_map, discover_docker_environment
 from ..commands import TRANSFER_IDS, format_size
 from ..console import run_terminal_line
 from ..core import ConnectionFailed, FileSystem, HdfsError
@@ -517,6 +517,7 @@ class MainWindow(QMainWindow):
 
         self._restore_settings()
         self._apply_host_filter(self.host_tree.rootIndex())
+        self.docker_tab.set_detected_map(detected_containers_map(self.current_profile()))
         self._update_status_bar()
         if self._use_settings and self._auto_discover and self.fs_factory is make_fs:
             QTimer.singleShot(600, lambda: self.auto_detect_docker(silent=True))
@@ -985,6 +986,7 @@ class MainWindow(QMainWindow):
                     except OSError:
                         pass
                 self.log("Auto-configured Docker: " + " · ".join(disc_summary), "ok")
+                self.docker_tab.set_detected_map(detected_containers_map(p))
             self.banner.setText("NameNode is in safe mode: writes will fail until DataNodes register.")
             self.banner.set_theme("warn")
             self.banner.hide()
@@ -1312,6 +1314,7 @@ class MainWindow(QMainWindow):
                     self._auto_discover,
                 )
                 self.settings_tab.status_lbl.setText(f"Auto-configured {len(summary)} item(s)")
+                self.docker_tab.set_detected_map(detected_containers_map(p))
                 self._update_status_bar()
                 if not silent:
                     self.docker_tab.show_output("Auto-Configured Docker Profile", "\n".join(f"✓ {line}" for line in summary))

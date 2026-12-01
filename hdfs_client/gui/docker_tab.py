@@ -55,7 +55,9 @@ class DockerTab(QWidget):
         self._in_flight = False
         self._seq = 0
         self._containers: dict[str, dict] = {}
+        self._detected: dict[str, str] = {}
         self._expanded_groups: set[str] = set()
+        self.ACTIONS_COL = 6
 
         self.setObjectName("dockerTab")
         self.setAttribute(Qt.WA_StyledBackground, True)
@@ -177,8 +179,8 @@ class DockerTab(QWidget):
         split.setHandleWidth(5)
 
         self.tree = QTreeWidget()
-        self.tree.setColumnCount(6)
-        self.tree.setHeaderLabels(["Name", "State", "Status", "Image", "Ports", "Actions"])
+        self.tree.setColumnCount(7)
+        self.tree.setHeaderLabels(["Name", "State", "Detected", "Status", "Image", "Ports", "Actions"])
         self.tree.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.tree.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
@@ -198,12 +200,14 @@ class DockerTab(QWidget):
         thdr.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         thdr.setSectionResizeMode(2, QHeaderView.Interactive)
         thdr.setSectionResizeMode(3, QHeaderView.Interactive)
-        thdr.setSectionResizeMode(4, QHeaderView.Stretch)
-        thdr.setSectionResizeMode(5, QHeaderView.Fixed)
-        self.tree.setColumnWidth(0, 220)
-        self.tree.setColumnWidth(2, 185)
-        self.tree.setColumnWidth(3, 190)
-        self.tree.setColumnWidth(5, 215)
+        thdr.setSectionResizeMode(4, QHeaderView.Interactive)
+        thdr.setSectionResizeMode(5, QHeaderView.Stretch)
+        thdr.setSectionResizeMode(6, QHeaderView.Fixed)
+        self.tree.setColumnWidth(0, 210)
+        self.tree.setColumnWidth(2, 145)
+        self.tree.setColumnWidth(3, 175)
+        self.tree.setColumnWidth(4, 180)
+        self.tree.setColumnWidth(6, 215)
         split.addWidget(self.tree)
 
         log_box = QFrame()
@@ -267,8 +271,12 @@ class DockerTab(QWidget):
 
         self._run_async(fetch_docker_containers, done, fail)
 
-    def set_containers(self, dmap: dict[str, dict]):
-        self._containers = dict(dmap or {})
+    def set_detected_map(self, detected: dict[str, str]):
+        self._detected = dict(detected or {})
+        self._update_subtitle()
+        self._render_tree()
+
+    def _update_subtitle(self):
         total = len(self._containers)
         running = sum(1 for v in self._containers.values() if v.get("state") == "running")
         stopped = total - running
@@ -278,8 +286,14 @@ class DockerTab(QWidget):
         else:
             projects = {v.get("project", "") for v in self._containers.values() if v.get("project")}
             proj_txt = f" · {len(projects)} stack(s)" if projects else ""
-            self.subtitle_lbl.setText(f"{running} running · {stopped} stopped · {total} total container(s){proj_txt}")
+            det_count = sum(1 for name in self._containers if name in self._detected)
+            det_txt = f" · {det_count} auto-detected" if det_count else ""
+            self.subtitle_lbl.setText(f"{running} running · {stopped} stopped · {total} total container(s){proj_txt}{det_txt}")
             self.launch_desktop_btn.hide()
+
+    def set_containers(self, dmap: dict[str, dict]):
+        self._containers = dict(dmap or {})
+        self._update_subtitle()
         self._render_tree()
 
     def _launch_docker_desktop(self):
@@ -391,9 +405,11 @@ class DockerTab(QWidget):
     def _build_container_item(self, name: str, info: dict) -> QTreeWidgetItem:
         st = (info.get("state") or "unknown").lower()
         dot = "●" if st == "running" else "○"
+        det = self._detected.get(name, "")
         item = QTreeWidgetItem([
             f"{dot}  {name}",
             st,
+            f"✓ {det}" if det else "—",
             info.get("status", ""),
             info.get("image", ""),
             info.get("ports", ""),
@@ -401,6 +417,7 @@ class DockerTab(QWidget):
         ])
         item.setData(0, Qt.UserRole, ("container", name))
         item.setForeground(1, QColor(_STATE_COLOR.get(st, "#9aa3af")))
+        item.setForeground(2, QColor("#60a5fa" if det else "#6b7280"))
         return item
 
     def _render_tree(self, *_):
@@ -422,7 +439,8 @@ class DockerTab(QWidget):
             if want == "Stopped" and st == "running":
                 continue
             proj = (info.get("project") or "").strip()
-            hay = (name, proj, st, info.get("status", ""), info.get("image", ""), info.get("ports", ""))
+            det = self._detected.get(name, "")
+            hay = (name, proj, st, det, info.get("status", ""), info.get("image", ""), info.get("ports", ""))
             if q and not any(q in v.lower() for v in hay):
                 continue
             if proj:
@@ -435,7 +453,7 @@ class DockerTab(QWidget):
 
         if not groups and not standalone:
             msg = "(no matching containers)" if self._containers else "(no Docker containers listed — click Refresh)"
-            empty = QTreeWidgetItem([msg, "", "", "", "", ""])
+            empty = QTreeWidgetItem([msg, "", "", "", "", "", ""])
             empty.setForeground(0, QColor("#9aa3af"))
             self.tree.addTopLevelItem(empty)
             self.tree.blockSignals(False)
@@ -453,6 +471,7 @@ class DockerTab(QWidget):
         for proj, members in sorted_groups:
             names = [n for n, _ in members]
             run_names = [n for n, i in members if i.get("state") == "running"]
+            det_names = [n for n in names if n in self._detected]
             n_run, n_tot = len(run_names), len(members)
             if n_run == n_tot:
                 gstate, dot = "running", "●"
@@ -464,6 +483,7 @@ class DockerTab(QWidget):
             gitem = QTreeWidgetItem([
                 f"{dot}  {proj}  ({n_run}/{n_tot})",
                 gstate,
+                f"✓ {len(det_names)} detected" if det_names else "—",
                 f"{n_run} of {n_tot} running",
                 "Compose stack",
                 "",
@@ -471,16 +491,17 @@ class DockerTab(QWidget):
             ])
             gitem.setFont(0, bold)
             gitem.setForeground(1, QColor(_STATE_COLOR.get(gstate, "#9aa3af")))
-            gitem.setForeground(3, QColor("#9aa3af"))
+            gitem.setForeground(2, QColor("#60a5fa" if det_names else "#6b7280"))
+            gitem.setForeground(4, QColor("#9aa3af"))
             gitem.setData(0, Qt.UserRole, ("group", proj, names))
             self.tree.addTopLevelItem(gitem)
-            self.tree.setItemWidget(gitem, 5, self._make_actions_widget(names, run_names, True, f"stack {proj}"))
+            self.tree.setItemWidget(gitem, self.ACTIONS_COL, self._make_actions_widget(names, run_names, True, f"stack {proj}"))
 
             for name, info in members:
                 citem = self._build_container_item(name, info)
                 gitem.addChild(citem)
                 is_run = [name] if info.get("state") == "running" else []
-                self.tree.setItemWidget(citem, 5, self._make_actions_widget([name], is_run, False, name))
+                self.tree.setItemWidget(citem, self.ACTIONS_COL, self._make_actions_widget([name], is_run, False, name))
                 if ("container", name) in prev_sel:
                     citem.setSelected(True)
 
@@ -497,7 +518,7 @@ class DockerTab(QWidget):
             citem = self._build_container_item(name, info)
             self.tree.addTopLevelItem(citem)
             is_run = [name] if info.get("state") == "running" else []
-            self.tree.setItemWidget(citem, 5, self._make_actions_widget([name], is_run, False, name))
+            self.tree.setItemWidget(citem, self.ACTIONS_COL, self._make_actions_widget([name], is_run, False, name))
             if ("container", name) in prev_sel:
                 citem.setSelected(True)
 

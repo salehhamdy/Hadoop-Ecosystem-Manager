@@ -298,3 +298,50 @@ def apply_discovery_to_profile(profile, discovery: dict) -> list[str]:
         summary.append(f"{lbl}: {info['container']}{port_s}")
 
     return summary
+
+
+_DISPLAY_LABELS = {
+    "hdfs": "HDFS",
+    "httpfs": "HttpFS",
+    **{k: lbl for k, lbl, *_ in _SERVICE_RULES},
+}
+
+
+def detected_service_rows(profile) -> list[tuple[str, str, str, str]]:
+    """Return [(service_label, container_name, port_text, state)] for every auto-detected container on a Profile."""
+    rows: list[tuple[str, str, str, str]] = []
+    seen_containers: set[str] = set()
+    services = getattr(profile, "services", None) or {}
+    order = ("hdfs", "httpfs", *(k for k, *_ in _SERVICE_RULES))
+    for key in order:
+        info = services.get(key)
+        if not isinstance(info, dict) or not info.get("container"):
+            continue
+        cname = str(info["container"])
+        port = info.get("port")
+        port_txt = f":{port}" if port else "—"
+        state = str(info.get("state") or "detected")
+        rows.append((_DISPLAY_LABELS.get(key, key), cname, port_txt, state))
+        seen_containers.add(cname)
+
+    # Also list mapped DataNode containers from host_map (skip hex container-ID aliases)
+    for src, dst in sorted((getattr(profile, "host_map", None) or {}).items()):
+        if ":" not in src:
+            continue
+        cname, cport = src.rsplit(":", 1)
+        if cname in seen_containers or (len(cname) == 12 and all(ch in "0123456789abcdef" for ch in cname)):
+            continue
+        hport = dst.rsplit(":", 1)[-1] if ":" in dst else dst
+        rows.append(("DataNode", cname, f"{cport} → :{hport}", "mapped"))
+        seen_containers.add(cname)
+    return rows
+
+
+def detected_containers_map(profile) -> dict[str, str]:
+    """Return {container_name: 'Role (:port)'} for badging auto-detected containers in DockerTab."""
+    out: dict[str, str] = {}
+    for label, cname, port_txt, _state in detected_service_rows(profile):
+        badge = f"{label} ({port_txt})" if port_txt and port_txt != "—" else label
+        out[cname] = badge
+    return out
+
