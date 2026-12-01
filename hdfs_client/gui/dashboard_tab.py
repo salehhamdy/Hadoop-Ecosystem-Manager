@@ -523,7 +523,14 @@ class DashboardTab(QWidget):
                 self._apply_probe_result(res)
                 self._reschedule_timer()
 
-        self._run_async(work, done)
+        def fail(e):
+            self._in_flight = False
+            self.refresh_btn.setEnabled(True)
+            self.refresh_btn.setText("Refresh")
+            self.subtitle_lbl.setText(f"Probe error: {e}")
+            self._reschedule_timer()
+
+        self._run_async(work, done, fail)
 
     # -- internal helpers -----------------------------------------------------
     def _auto_interval_ms(self) -> int:

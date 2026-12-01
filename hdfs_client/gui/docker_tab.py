@@ -228,7 +228,14 @@ class DockerTab(QWidget):
             if seq == self._seq:
                 self.set_containers(dmap)
 
-        self._run_async(fetch_docker_containers, done)
+        def fail(e):
+            self._in_flight = False
+            self.refresh_btn.setEnabled(True)
+            self.refresh_btn.setText("Refresh")
+            self.subtitle_lbl.setText(f"Docker probe error: {e}")
+            self.launch_desktop_btn.setVisible(sys.platform == "win32")
+
+        self._run_async(fetch_docker_containers, done, fail)
 
     def set_containers(self, dmap: dict[str, dict]):
         self._containers = dict(dmap or {})
@@ -270,10 +277,13 @@ class DockerTab(QWidget):
 
     # -- internal helpers -----------------------------------------------------
     def _detect_default_compose(self):
+        pkg_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         candidates = [
             os.path.join(os.getcwd(), "docker-compose.yml"),
             os.path.join(os.getcwd(), "docker", "docker-compose.yml"),
-            os.path.join(os.path.dirname(os.getcwd()), "1", "docker-compose.yml"),
+            os.path.join(pkg_root, "docker-compose.yml"),
+            os.path.join(pkg_root, "docker", "docker-compose.yml"),
+            os.path.join(os.path.dirname(pkg_root), "1", "docker-compose.yml"),
         ]
         for path in candidates:
             if os.path.isfile(path):

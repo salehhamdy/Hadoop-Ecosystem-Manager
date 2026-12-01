@@ -475,7 +475,7 @@ class MainWindow(QMainWindow):
             self.vert_split.restoreState(vs)
         sp_sizes = self.split.sizes()
         if len(sp_sizes) == 3 and (sp_sizes[0] < 240 or sp_sizes[2] < 260):
-            self.split.setSizes([380, 104, 420])
+            self.split.setSizes([340, 104, 496])
         ms_sizes = self.main_split.sizes()
         if len(ms_sizes) == 2 and (ms_sizes[0] < 540 or ms_sizes[1] < 280):
             self.main_split.setSizes([900, 440])
@@ -717,6 +717,7 @@ class MainWindow(QMainWindow):
 
     def test_connection(self):
         p = self.current_profile()
+        self.view_tabs.setCurrentWidget(self.vert_split)
         self.output_view.setPlainText(f"Testing connection to {p.name} ({p.webhdfs_url})…")
         self.bottom_tabs.setCurrentWidget(self.output_view)
 
@@ -1060,8 +1061,10 @@ class MainWindow(QMainWindow):
             cid = dlg.selected_command().id
             self.cmd_panel.record_recent(cid)
             self.cmd_panel.select_command(cid)
+            self.view_tabs.setCurrentWidget(self.vert_split)
 
     def focus_terminal(self):
+        self.view_tabs.setCurrentWidget(self.vert_split)
         self.bottom_tabs.setCurrentWidget(self.terminal)
         self.terminal.focus_input()
 
@@ -1100,7 +1103,7 @@ class MainWindow(QMainWindow):
             self.run(lambda _: self.fs.chmod(path, perm), lambda _: self._reload_dir(posixpath.dirname(path) or "/"),
                      f"chmod {perm} {path}")
 
-    def _run_manager_async(self, fn, ok):
+    def _run_manager_async(self, fn, ok, err=None):
         t = Task(lambda _: fn())
         self._mgr_tasks.add(t)
 
@@ -1112,8 +1115,15 @@ class MainWindow(QMainWindow):
             if not self._closed:
                 ok(res)
 
+        def on_err(e):
+            finish()
+            if not self._closed:
+                self.log(f"Manager error: {e}", "error")
+                if err:
+                    err(e)
+
         t.signals.ok.connect(on_ok)
-        t.signals.err.connect(lambda e: (finish(), self.log(f"Manager error: {e}", "error") if not self._closed else None))
+        t.signals.err.connect(on_err)
         self._mgr_pool.start(t)
 
     def _on_tool_changed(self, tool: str):
