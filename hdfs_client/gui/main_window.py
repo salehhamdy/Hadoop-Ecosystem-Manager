@@ -1227,10 +1227,20 @@ class MainWindow(QMainWindow):
             )
             if r != QMessageBox.Yes:
                 return
-        args = ["docker", "logs", "--tail", "200", targets[0]] if action == "logs" else ["docker", action, *targets]
-
         def work(_):
-            res = subprocess.run(args, capture_output=True, text=True, timeout=60)
+            if action == "logs" and len(targets) > 1:
+                chunks = []
+                for name in targets:
+                    res = subprocess.run(
+                        ["docker", "logs", "--tail", "40", name],
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
+                    )
+                    out = "\n".join(part for part in (res.stdout.strip(), res.stderr.strip()) if part)
+                    body = out if res.returncode == 0 else f"(error: {out or res.returncode})"
+                    chunks.append(f"===== {name} =====\n{body or '(no output)'}")
+                return "\n\n".join(chunks)
+            args = ["docker", "logs", "--tail", "200", targets[0]] if action == "logs" else ["docker", action, *targets]
+            res = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             out = "\n".join(part for part in (res.stdout.strip(), res.stderr.strip()) if part)
             if res.returncode != 0:
                 raise HdfsError(f"docker {action} {names_txt} failed: {out}", "Make sure Docker Desktop is running.")
@@ -1238,13 +1248,14 @@ class MainWindow(QMainWindow):
 
         def ok(out):
             if action == "logs":
+                title_target = targets[0] if len(targets) == 1 else f"{len(targets)} containers ({', '.join(targets[:3])}{'…' if len(targets) > 3 else ''})"
                 if inline_logs and self.view_tabs.currentWidget() is self.docker_tab:
-                    self.docker_tab.show_output(f"Logs · {targets[0]}", out)
+                    self.docker_tab.show_output(f"Logs · {title_target}", out)
                 else:
                     self.output_view.setPlainText(out)
                     self.bottom_tabs.setCurrentWidget(self.output_view)
                     self.view_tabs.setCurrentWidget(self.vert_split)
-                self._record_memo("task", f"Viewed logs: {targets[0]}", outcome="ok", tool="Docker", target=targets[0])
+                self._record_memo("task", f"Viewed logs: {title_target}", outcome="ok", tool="Docker", target=names_txt)
             else:
                 self.log(out, "ok")
                 self.docker_tab.show_output(f"docker {action} {names_txt}", out)

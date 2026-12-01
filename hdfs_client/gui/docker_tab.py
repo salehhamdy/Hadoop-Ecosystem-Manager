@@ -98,7 +98,7 @@ class DockerTab(QWidget):
         self.restart_btn.clicked.connect(lambda: self._emit_selected("restart"))
 
         self.logs_btn = QPushButton("Logs")
-        self.logs_btn.setToolTip("Select one container below to view logs")
+        self.logs_btn.setToolTip("Select container(s) or a stack below to view logs")
         self.logs_btn.setEnabled(False)
         self.logs_btn.clicked.connect(lambda: self._emit_selected("logs"))
 
@@ -374,12 +374,10 @@ class DockerTab(QWidget):
                 lambda _=False, t=list(targets): self.containers_action_requested.emit(t, "start"),
             ))
 
-        if not is_group:
-            name = targets[0]
-            lay.addWidget(self._make_row_btn(
-                "Logs", _ROW_NEUTRAL_QSS, f"View logs for {name}",
-                lambda _=False, n=name: self.containers_action_requested.emit([n], "logs"),
-            ))
+        lay.addWidget(self._make_row_btn(
+            "Logs", _ROW_NEUTRAL_QSS, f"View logs for {label}",
+            lambda _=False, t=list(targets): self.containers_action_requested.emit(t, "logs"),
+        ))
 
         lay.addStretch(1)
         return box
@@ -507,7 +505,7 @@ class DockerTab(QWidget):
         self.start_btn.setEnabled(any(s != "running" for s in sel_states))
         self.stop_btn.setEnabled(any(s == "running" for s in sel_states))
         self.restart_btn.setEnabled(has_sel)
-        self.logs_btn.setEnabled(len(sel) == 1)
+        self.logs_btn.setEnabled(has_sel)
         has_stopped = any(v.get("state") != "running" for v in self._containers.values())
         has_running = any(v.get("state") == "running" for v in self._containers.values())
         self.start_all_btn.setEnabled(has_stopped)
@@ -518,7 +516,7 @@ class DockerTab(QWidget):
         if not sel:
             return
         if action == "logs":
-            self.containers_action_requested.emit([sel[0]], "logs")
+            self.containers_action_requested.emit(sel, "logs")
             return
         if action == "start":
             sel = [c for c in sel if (self._containers.get(c) or {}).get("state") != "running"]
@@ -575,6 +573,9 @@ class DockerTab(QWidget):
                 )
             m.addAction(f"Restart stack {proj}").triggered.connect(
                 lambda: self.containers_action_requested.emit(members, "restart")
+            )
+            m.addAction(f"View logs for stack {proj}").triggered.connect(
+                lambda: self.containers_action_requested.emit(members, "logs")
             )
             m.exec(self.tree.viewport().mapToGlobal(pos))
             return
