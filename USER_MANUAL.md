@@ -18,9 +18,10 @@ Welcome to the **Hadoop Ecosystem Manager** (`hdfs_client`) user manual. This gu
 6. [Dynamic Tool Manager](#6-dynamic-tool-manager)
 7. [Bottom Tabs (Output, Table, Transfers, Terminal, Log)](#7-bottom-tabs-output-table-transfers-terminal-log)
 8. [Dashboard Tab](#8-dashboard-tab)
-9. [MemoDirectory Tab](#9-memodirectory-tab)
-10. [Keyboard Shortcuts](#10-keyboard-shortcuts)
-11. [Troubleshooting](#11-troubleshooting)
+9. [Docker Tab](#9-docker-tab)
+10. [MemoDirectory Tab](#10-memodirectory-tab)
+11. [Keyboard Shortcuts](#11-keyboard-shortcuts)
+12. [Troubleshooting](#12-troubleshooting)
 
 ---
 
@@ -177,7 +178,20 @@ Switch to the **Dashboard** tab for a full-page overview of your cluster:
 
 ---
 
-## 9. MemoDirectory Tab
+## 9. Docker Tab
+
+Switch to the **Docker** tab to manage and launch Docker containers directly from inside the app without leaving the workbench:
+
+- **Container table**: Lists all local containers (`Container`, `State`, `Status`, `Image`, `Ports`) sorted with stopped containers first for quick launching.
+- **Filter**: Search by container name, image, status, or port, and filter by state (`All states`, `Running`, `Stopped`).
+- **Multi-select controls**: Select one or more containers and click **Start selected**, **Stop**, **Restart**, or **Logs**, or click **Start all stopped** to start every exited container. Double-click a stopped container to start it, or a running container to inspect its logs inline.
+- **Docker Compose**: Pick any `docker-compose.yml` via **Browse…** (remembered across sessions) and run **Compose Up (`-d`)** or **Compose Down** with inline output.
+- **Launch Docker Desktop**: If the Docker daemon is stopped on Windows, click **Launch Docker Desktop** right in the Docker header, wait a few seconds, and click **Refresh**.
+- **Terminal Docker CLI**: You can also run `docker ps -a`, `docker start <container>`, or `docker compose up -d` directly from the embedded **Terminal (`Ctrl+T`)**.
+
+---
+
+## 10. MemoDirectory Tab
 
 **MemoDirectory** is a persistent, chronological long-term memory timeline stored as UTF-8 **Newline-delimited JSON (`.ndjson`)** files grouped by day inside the `memo/` directory (`memo/YYYY-MM-DD.ndjson`).
 
@@ -189,7 +203,7 @@ Switch to the **Dashboard** tab for a full-page overview of your cluster:
 
 ---
 
-## 10. Keyboard Shortcuts
+## 11. Keyboard Shortcuts
 
 | Shortcut | Action |
 |---|---|
@@ -205,7 +219,7 @@ Switch to the **Dashboard** tab for a full-page overview of your cluster:
 
 ---
 
-## 11. Troubleshooting
+## 12. Troubleshooting
 
 - **NameNode Safe Mode banner appears**: Writes are blocked until HDFS leaves safe mode. Run `safemode` diagnostics or wait for DataNodes to register (`hdfs dfsadmin -safemode get`).
 - **Uploads/downloads fail with DataNode hostname errors in Docker**: Ensure HttpFS is running on port `14000` (with `transport: "auto"` or `"httpfs"`), or configure `host_map` in `~/.hdfs_client/profiles.json` to map internal DataNode `host:port` pairs to `localhost:<published_port>`.

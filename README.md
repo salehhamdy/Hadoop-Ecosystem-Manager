@@ -25,6 +25,7 @@ HDFS · YARN · MapReduce · Hive · Spark (`spark-shell`, `spark-submit`, PySpa
 - **Dynamic Tool Manager**: Swaps the middle pane beside Host when switching tools to inspect live **Spark Standalone** apps/workers, **Kafka** topics/groups, **Airflow** health/DAGs, and **Docker** containers (`Start`, `Stop`, `Restart`, `View logs`).
 - **Rich File & Folder Preview (`Space`)**: Preview Host and HDFS folders, `.pdf`, `.xlsx` (multi-sheet), `.docx`, `.csv`/`.tsv`, `.parquet`, `.md` (rendered + raw), `.zip`/`.jar`/`.tar`/`.gz`, images (zoom), and text/binary (UTF-8, UTF-16, Windows-1256 Arabic, Hex, `Ctrl+F` search, **Open externally**).
 - **Ecosystem Dashboard tab**: Service status tiles, collapsible other ecosystem tools, 4 key metric cards (HDFS capacity, Spark cluster, Kafka, Airflow), running applications & active transfers, Airflow pipelines, recent commands/alerts, and auto-refresh.
+- **Docker tab**: Dedicated container manager to list, filter, multi-select **Start / Stop / Restart / View logs**, **Start all stopped**, launch **Docker Desktop**, or run **Docker Compose Up (`-d`) / Down** directly from inside the app.
 - **MemoDirectory tab**: Persistent, day-grouped chronological memory saved as UTF-8 **NDJSON** in `memo/YYYY-MM-DD.ndjson`, automatically recording actions, commands, files, transfers, connections, and tasks with manual note/decision capture, search/type/date-range filters, and `.ndjson` / `.md` / `.json` / `.csv` export.
 - **Bottom workbench tabs**: **Output**, sortable **Table** (CSV export), **Transfers** queue (progress, speed, cancel), embedded **Terminal (`Ctrl+T`)**, and rotating **Log** (`~/.hdfs_client/logs/hdfs_client.log`).
 
@@ -75,7 +76,7 @@ See the full **[User Manual](USER_MANUAL.md)** for step-by-step documentation of
 ## Architecture
 
 ```text
-GUI (Workspace | Dashboard | MemoDirectory)
+GUI (Workspace | Dashboard | Docker | MemoDirectory)
   → Background Workers (QThreadPool)
   → Command Registry / Ecosystem Catalog / Console Router
   → Core FileSystem & Service Probes
@@ -116,7 +117,8 @@ Hadoop-Ecosystem-Manager/
         ├── branding.py       # Vector logo & Windows taskbar AppUserModelID
         ├── command_panel.py  # Dynamic forms, PermWidget, Ctrl+K palette
         ├── dashboard_tab.py  # Full-page Hadoop Ecosystem Dashboard tab
-        ├── main_window.py    # MainWindow (Workspace | Dashboard | MemoDirectory)
+        ├── docker_tab.py     # Dedicated Docker container & Compose manager tab
+        ├── main_window.py    # MainWindow (Workspace | Dashboard | Docker | MemoDirectory)
         ├── memo_tab.py       # MemoDirectory day-grouped timeline UI
         ├── preview.py        # Multi-format File & Folder Preview dialog
         ├── terminal_widget.py

@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QP
 
 from ..console import SHORT_COMMANDS
 
-_COMPLETIONS = sorted(SHORT_COMMANDS | {"hdfs", "hadoop"})
+_COMPLETIONS = sorted(SHORT_COMMANDS | {"hdfs", "hadoop", "docker"})
 
 
 class TerminalWidget(QWidget):

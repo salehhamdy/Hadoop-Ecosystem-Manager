@@ -318,6 +318,17 @@ def run_terminal_line(line: str, fs, profile, progress_cb=None) -> tuple[str, bo
 
     tokens = _tokenize(stripped)
     head = tokens[0].lower()
+    if head == "docker":
+        if len(tokens) < 2:
+            raise HdfsError("Missing docker subcommand.", "Example: docker ps -a, docker start namenode, docker compose up -d")
+        try:
+            r = subprocess.run(["docker", *tokens[1:]], capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise HdfsError(f"Failed to run docker: {e}", "Make sure Docker Desktop is running.") from e
+        out = "\n".join(part for part in (r.stdout.strip(), r.stderr.strip()) if part)
+        if r.returncode != 0:
+            raise HdfsError(f"docker failed (exit {r.returncode}): {out}")
+        return out or "(done)", False
     if head in ("hdfs", "hadoop"):
         out = _docker_exec(profile, tokens)
         mutated = any(t in _MUTATING_HDFS_FLAGS for t in tokens[1:])

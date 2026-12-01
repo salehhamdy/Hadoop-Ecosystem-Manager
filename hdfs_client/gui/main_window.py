@@ -29,6 +29,7 @@ from ..profile import load_profiles, make_fs
 from .branding import logo_icon, logo_label, set_windows_app_id
 from .command_panel import CommandPalette, CommandPanel, PermWidget
 from .dashboard_tab import DashboardTab
+from .docker_tab import DockerTab
 from .memo_tab import MemoDirectoryTab
 from .preview import DOC_EXTS, FilePreviewDialog, PREVIEW_DOC_LIMIT, PREVIEW_TEXT_LIMIT
 from .terminal_widget import TerminalWidget
@@ -382,11 +383,20 @@ class MainWindow(QMainWindow):
         self.dashboard_tab.open_url_requested.connect(lambda u: QDesktopServices.openUrl(QUrl(u)))
         self.dashboard_tab.rerun_command_requested.connect(self._rerun_from_dashboard)
 
+        self.docker_tab = DockerTab(
+            run_async=self._run_manager_async,
+            is_live_provider=lambda: bool(self.current_profile().docker) or self.fs_factory is make_fs,
+        )
+        self.docker_tab.containers_action_requested.connect(self._containers_action)
+        self.docker_tab.compose_action_requested.connect(self._compose_action)
+        self.docker_tab.use_container_requested.connect(self._use_container_from_docker)
+
         self.memo_tab = MemoDirectoryTab(self.memo)
 
         self.view_tabs = QTabWidget()
         self.view_tabs.addTab(self.vert_split, "Workspace")
         self.view_tabs.addTab(self.dashboard_tab, "Dashboard")
+        self.view_tabs.addTab(self.docker_tab, "Docker")
         self.view_tabs.addTab(self.memo_tab, "MemoDirectory")
         self.view_tabs.currentChanged.connect(self._on_view_tab_changed)
         lay.addWidget(self.view_tabs, 1)
@@ -478,6 +488,9 @@ class MainWindow(QMainWindow):
         last_dir = s.value("host_dir", "")
         if last_dir and os.path.isdir(last_dir):
             self._open_host_dir(last_dir)
+        last_compose = s.value("docker_compose_file", "")
+        if last_compose and os.path.isfile(last_compose):
+            self.docker_tab.compose_edit.setText(last_compose)
 
     def _save_settings(self):
         if not self._use_settings:
@@ -491,6 +504,7 @@ class MainWindow(QMainWindow):
         s.setValue("profile", self.profile_box.currentText())
         s.setValue("host_dir", self.host_model.rootPath())
         s.setValue("recent_commands", self.cmd_panel.recent_commands())
+        s.setValue("docker_compose_file", self.docker_tab.compose_edit.text().strip())
 
     # -- host & hdfs filtering ------------------------------------------------
     def _apply_host_filter(self, parent_idx):
@@ -1117,6 +1131,12 @@ class MainWindow(QMainWindow):
         else:
             self.view_tabs.setCurrentWidget(self.dashboard_tab)
 
+    def open_docker(self):
+        if self.view_tabs.currentWidget() is self.docker_tab:
+            self.view_tabs.setCurrentWidget(self.vert_split)
+        else:
+            self.view_tabs.setCurrentWidget(self.docker_tab)
+
     def open_memo_directory(self):
         if self.view_tabs.currentWidget() is self.memo_tab:
             self.view_tabs.setCurrentWidget(self.vert_split)
@@ -1130,6 +1150,8 @@ class MainWindow(QMainWindow):
             self._update_status_bar()
             self.dashboard_tab.set_recent_feed(self._activity_feed)
         self.dashboard_tab.on_tab_visible(is_dash)
+        if cur is self.docker_tab:
+            self.docker_tab.refresh()
         if cur is self.memo_tab:
             self.memo_tab.refresh()
 
@@ -1180,37 +1202,91 @@ class MainWindow(QMainWindow):
         p = self.current_profile()
         if not getattr(p, "docker", False):
             return self.log("Docker container controls require a Docker profile.", "error")
+        self._containers_action([container], action, inline_logs=False)
+
+    def _containers_action(self, containers: list[str], action: str, inline_logs: bool = True):
+        targets = [c.strip() for c in containers if c and c.strip()]
+        if not targets:
+            return
+        names_txt = ", ".join(targets)
         if action in ("stop", "restart"):
             r = QMessageBox.warning(
                 self, f"Container {action}",
-                f"{action.title()} Docker container '{container}'?",
+                f"{action.title()} Docker container(s):\n{names_txt}?",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
             )
             if r != QMessageBox.Yes:
                 return
-        args = ["docker", "logs", "--tail", "200", container] if action == "logs" else ["docker", action, container]
+        args = ["docker", "logs", "--tail", "200", targets[0]] if action == "logs" else ["docker", action, *targets]
 
         def work(_):
-            res = subprocess.run(args, capture_output=True, text=True, timeout=30)
+            res = subprocess.run(args, capture_output=True, text=True, timeout=60)
             out = "\n".join(part for part in (res.stdout.strip(), res.stderr.strip()) if part)
             if res.returncode != 0:
-                raise HdfsError(f"docker {action} {container} failed: {out}")
-            return out or f"Container {container}: {action} completed."
+                raise HdfsError(f"docker {action} {names_txt} failed: {out}", "Make sure Docker Desktop is running.")
+            return out or f"Container(s) {names_txt}: {action} completed."
 
         def ok(out):
             if action == "logs":
-                self.output_view.setPlainText(out)
-                self.bottom_tabs.setCurrentWidget(self.output_view)
-                self.view_tabs.setCurrentWidget(self.vert_split)
-                self._record_memo("task", f"Viewed logs: {container}", outcome="ok", tool="Docker", target=container)
+                if inline_logs and self.view_tabs.currentWidget() is self.docker_tab:
+                    self.docker_tab.show_output(f"Logs · {targets[0]}", out)
+                else:
+                    self.output_view.setPlainText(out)
+                    self.bottom_tabs.setCurrentWidget(self.output_view)
+                    self.view_tabs.setCurrentWidget(self.vert_split)
+                self._record_memo("task", f"Viewed logs: {targets[0]}", outcome="ok", tool="Docker", target=targets[0])
             else:
                 self.log(out, "ok")
-                self._record_feed(f"docker {action} {container}", "ok")
-                self._record_memo("task", f"Container {action}: {container}", detail=out, outcome="ok", tool="Docker", target=container)
+                self.docker_tab.show_output(f"docker {action} {names_txt}", out)
+                self._record_feed(f"docker {action} {names_txt}", "ok")
+                self._record_memo("task", f"Container {action}: {names_txt}", detail=out, outcome="ok", tool="Docker", target=names_txt)
+                self.docker_tab.refresh()
                 self.tool_manager.refresh()
                 self.dashboard_tab.refresh()
 
-        self.run(work, ok, f"docker {action} {container}")
+        def on_err(e):
+            self.docker_tab.show_output(f"docker {action} {names_txt} (failed)", str(e))
+            self._record_memo("task", f"Container {action} failed: {names_txt}", detail=str(e), outcome="error", tool="Docker", target=names_txt)
+
+        self.run(work, ok, f"docker {action} {names_txt}", err=on_err)
+
+    def _compose_action(self, compose_file: str, action: str):
+        if action == "down":
+            r = QMessageBox.warning(
+                self, "Docker Compose Down",
+                f"Stop and remove containers defined in:\n{compose_file}?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if r != QMessageBox.Yes:
+                return
+        args = ["docker", "compose", "-f", compose_file, "up", "-d"] if action == "up" else ["docker", "compose", "-f", compose_file, "down"]
+        self.docker_tab.show_output(f"docker compose {action}", f"Running {' '.join(args)}…")
+
+        def work(_):
+            res = subprocess.run(args, capture_output=True, text=True, timeout=180)
+            out = "\n".join(part for part in (res.stdout.strip(), res.stderr.strip()) if part)
+            if res.returncode != 0:
+                raise HdfsError(f"docker compose {action} failed: {out}", "Make sure Docker Desktop is running.")
+            return out or f"docker compose {action} completed."
+
+        def ok(out):
+            self.log(f"docker compose {action}: done", "ok")
+            self.docker_tab.show_output(f"docker compose {action}", out)
+            self._record_feed(f"docker compose {action} ({os.path.basename(compose_file)})", "ok")
+            self._record_memo("task", f"Docker Compose {action}", detail=f"{compose_file}\n{out[:300]}", outcome="ok", tool="Docker", target=compose_file)
+            self.docker_tab.refresh()
+            self.tool_manager.refresh()
+            self.dashboard_tab.refresh()
+
+        def on_err(e):
+            self.docker_tab.show_output(f"docker compose {action} (failed)", str(e))
+            self._record_memo("task", f"Docker Compose {action} failed", detail=f"{compose_file} · {e}", outcome="error", tool="Docker", target=compose_file)
+
+        self.run(work, ok, f"docker compose {action}", err=on_err)
+
+    def _use_container_from_docker(self, container: str):
+        self.view_tabs.setCurrentWidget(self.vert_split)
+        self.cmd_panel.select_command("custom_docker_cmd", {"container": container})
 
     def _ensure_preview_dialog(self) -> FilePreviewDialog:
         if self.preview_dialog is None:
