@@ -1,0 +1,17 @@
+# Ignore everything by default
+*
+
+# Allow documentation, license, and gitignore
+!.gitignore
+!README.md
+!USER_MANUAL.md
+!LICENSE
+
+# Allow the hdfs_client package source files
+!hdfs_client/
+!hdfs_client/*/
+!hdfs_client/**/*.py
+
+# Never track Python bytecode or caches
+__pycache__/
+*.py[cod]
