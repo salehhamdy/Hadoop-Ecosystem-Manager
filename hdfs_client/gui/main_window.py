@@ -421,6 +421,18 @@ class MainWindow(QMainWindow):
         self._startup_tab_name = "Workspace"
         self._heartbeat_ms = 5000
         self._auto_discover = True
+        self._prefs = {
+            "display_name": "HDFS User",
+            "start_dir": "/",
+            "density": "Comfortable",
+            "text_size": "Medium",
+            "root_warn": True,
+            "confirm_destructive": True,
+            "show_preview": True,
+            "notif_cmd": True,
+            "notif_xfer": True,
+            "notif_down": True,
+        }
         self.dashboard_tab = DashboardTab(
             run_async=self._run_manager_async,
             profile_provider=self.current_profile,
@@ -453,11 +465,15 @@ class MainWindow(QMainWindow):
         self.docker_tab.auto_detect_requested.connect(lambda: self.auto_detect_docker(silent=False))
 
         self.memo_tab = MemoDirectoryTab(self.memo)
-        self.settings_tab = SettingsTab(self.profiles, self.memo.dir_path, self.logger.path)
+        self.settings_tab = SettingsTab(self.profiles, self.memo.dir_path, self.logger.path, sorted(PROTECTED))
+        self.settings_tab.back_to_dashboard_requested.connect(lambda: self.view_tabs.setCurrentWidget(self.dashboard_tab))
         self.settings_tab.profile_saved.connect(self._on_profile_saved)
         self.settings_tab.settings_applied.connect(self._on_settings_applied)
         self.settings_tab.reset_requested.connect(self._on_settings_reset)
         self.settings_tab.auto_detect_requested.connect(lambda: self.auto_detect_docker(silent=False))
+        self.settings_tab.test_connection_requested.connect(self._test_connection_from_dashboard)
+        self.settings_tab.clear_history_requested.connect(self._clear_command_history)
+        self.settings_tab.protected_paths_changed.connect(self._on_protected_paths_changed)
 
         self.view_tabs = QTabWidget()
         self.view_tabs.addTab(self.vert_split, "Workspace")
@@ -573,6 +589,13 @@ class MainWindow(QMainWindow):
         st_tab = s.value("startup_tab", "Workspace", type=str)
         self._startup_tab_name = st_tab or "Workspace"
         self._auto_discover = s.value("auto_discover", True, type=bool)
+        if prefs_raw := s.value("prefs_json", "", type=str):
+            try:
+                loaded = json.loads(prefs_raw)
+                if isinstance(loaded, dict):
+                    self._prefs.update({k: v for k, v in loaded.items() if k in self._prefs})
+            except ValueError:
+                pass
         for i in range(self.view_tabs.count()):
             if self.view_tabs.tabText(i) == self._startup_tab_name:
                 self.view_tabs.setCurrentIndex(i)
@@ -595,6 +618,7 @@ class MainWindow(QMainWindow):
         s.setValue("dashboard_auto_refresh", self.dashboard_tab.auto_refresh_box.currentIndex())
         s.setValue("startup_tab", self._startup_tab_name)
         s.setValue("auto_discover", self._auto_discover)
+        s.setValue("prefs_json", json.dumps(self._prefs))
 
     # -- host & hdfs filtering ------------------------------------------------
     def _apply_host_filter(self, parent_idx):
@@ -1150,7 +1174,7 @@ class MainWindow(QMainWindow):
         else:
             self.sel_status.setText("No selection")
         p = self.current_profile()
-        if p.user == "root":
+        if p.user == "root" and self._prefs.get("root_warn", True):
             self.user_status.setText("Warning: root user")
             self.user_status.setStyleSheet("color:#ffd26a;padding:0 8px")
         else:
@@ -1159,10 +1183,12 @@ class MainWindow(QMainWindow):
         if self.fs:
             tname = getattr(self.fs.t, "transport_name", type(self.fs.t).__name__)
             self.conn_status.setText(f"{tname} · {p.webhdfs_url}")
+            self.settings_tab.set_connection_status(True, p.user, tname)
             for dash in (self.dashboard_tab, self.full_dashboard_tab):
                 dash.set_connection_info(p.name, p.user, tname, True)
         else:
             self.conn_status.setText(f"Disconnected · {p.webhdfs_url}")
+            self.settings_tab.set_connection_status(False)
             for dash in (self.dashboard_tab, self.full_dashboard_tab):
                 dash.set_connection_info(p.name, p.user, "Disconnected", False)
 
@@ -1286,6 +1312,7 @@ class MainWindow(QMainWindow):
                 self.docker_tab.compose_edit.text().strip(),
                 self.show_hidden_cb.isChecked(),
                 self._auto_discover,
+                extra=self._prefs,
             )
 
     def auto_detect_docker(self, silent: bool = False):
@@ -1374,6 +1401,10 @@ class MainWindow(QMainWindow):
         self.show_hidden_cb.setChecked(bool(payload.get("show_hidden", False)))
         if "auto_discover" in payload:
             self._auto_discover = bool(payload["auto_discover"])
+        for k in list(self._prefs):
+            if k in payload:
+                self._prefs[k] = payload[k]
+        self._update_status_bar()
         self._save_settings()
         self.log("Applied and saved application settings", "ok")
 
@@ -1385,7 +1416,27 @@ class MainWindow(QMainWindow):
             "compose_file": self.docker_tab.compose_edit.text().strip(),
             "show_hidden": False,
             "auto_discover": True,
+            "display_name": "HDFS User",
+            "start_dir": "/",
+            "density": "Comfortable",
+            "text_size": "Medium",
+            "root_warn": True,
+            "confirm_destructive": True,
+            "show_preview": True,
+            "notif_cmd": True,
+            "notif_xfer": True,
+            "notif_down": True,
         })
+
+    def _clear_command_history(self):
+        self.cmd_panel.set_recent_commands([])
+        self._save_settings()
+        self.log("Cleared command history", "info")
+
+    def _on_protected_paths_changed(self, paths: list[str]):
+        PROTECTED.clear()
+        PROTECTED.update(paths)
+        self.log(f"Protected paths updated: {', '.join(sorted(PROTECTED))}", "info")
 
     def _record_memo(self, entry_type: str, title: str, detail: str = "", outcome: str = "ok", tool: str = "", target: str = ""):
         if self._closed:
