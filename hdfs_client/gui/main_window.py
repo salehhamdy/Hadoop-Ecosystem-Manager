@@ -343,6 +343,8 @@ class MainWindow(QMainWindow):
         self.cmd_panel = CommandPanel(
             get_hdfs_path=lambda: self.selected_hdfs()[0] or "/",
             get_local_path=self._selected_host_path,
+            fs_provider=lambda: self.fs,
+            known_hdfs_paths=self._known_hdfs_paths,
         )
         self.cmd_panel.setMinimumWidth(300)
         self.cmd_panel.run_requested.connect(self.execute_command)

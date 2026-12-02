@@ -1,9 +1,11 @@
 """Dynamic command forms, 3x3 permission grid, and Ctrl+K command palette."""
+import posixpath
+
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout,
-                               QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit,
-                               QPushButton, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtGui import QKeySequence, QShortcut, QTextCursor, QTextOption
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+                               QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 from ..commands import Command, format_command_reference, validate_params
 from ..ecosystem import ALL_BY_ID, ALL_COMMANDS, TOOLS, categories_for_tool, commands_for_tool
@@ -154,6 +156,139 @@ class CommandPalette(QDialog):
         return self._chosen
 
 
+class _CliPreviewEdit(QPlainTextEdit):
+    """Multi-line wrapping, editable CLI preview with QLineEdit-compatible text()/setText()."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWordWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        self.setMinimumHeight(56)
+        self.setMaximumHeight(88)
+        self.setAccessibleName("Equivalent CLI command")
+        self.setToolTip("Full CLI command (wraps from first to last character — editable before Copy CLI)")
+        self.setStyleSheet("font-family:Consolas,monospace;background:#1e1e1e;color:#dcdcdc;padding:4px;")
+
+    def text(self) -> str:
+        return self.toPlainText().strip()
+
+    def setText(self, value: str):
+        self.setPlainText(value or "")
+
+    def cursorPosition(self) -> int:
+        return self.textCursor().position()
+
+    def setCursorPosition(self, pos: int):
+        cur = self.textCursor()
+        cur.setPosition(max(0, min(pos, len(self.toPlainText()))))
+        self.setTextCursor(cur)
+
+
+class _HdfsBrowseDialog(QDialog):
+    """Lightweight HDFS path browser (live via fs.ls when connected, or known paths offline)."""
+
+    def __init__(self, start_path: str = "/", fs_provider=None, known_paths_provider=None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Browse HDFS Location")
+        self.resize(520, 400)
+        self._fs_provider = fs_provider or (lambda: None)
+        self._known_paths = known_paths_provider or (lambda: [])
+        self._selected = "/" + (start_path or "/").strip().lstrip("/")
+
+        lay = QVBoxLayout(self)
+        top = QHBoxLayout()
+        self.path_edit = QLineEdit(self._selected)
+        self.path_edit.returnPressed.connect(lambda: self._load_dir(self.path_edit.text().strip() or "/"))
+        up_btn = QPushButton("Up")
+        up_btn.clicked.connect(self._go_up)
+        go_btn = QPushButton("Open")
+        go_btn.clicked.connect(lambda: self._load_dir(self.path_edit.text().strip() or "/"))
+        for w in (self.path_edit, up_btn, go_btn):
+            top.addWidget(w, 1 if w is self.path_edit else 0)
+        lay.addLayout(top)
+
+        self.info_lbl = QLabel("")
+        self.info_lbl.setStyleSheet("color:#9aa3af;font-size:11px;")
+        lay.addWidget(self.info_lbl)
+
+        self.list_w = QListWidget()
+        self.list_w.itemClicked.connect(self._on_clicked)
+        self.list_w.itemDoubleClicked.connect(self._on_double_clicked)
+        lay.addWidget(self.list_w, 1)
+
+        btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        btns.accepted.connect(self._accept_selected)
+        btns.rejected.connect(self.reject)
+        lay.addWidget(btns)
+
+        self._load_dir(self._selected)
+
+    def _go_up(self):
+        cur = "/" + self.path_edit.text().strip().lstrip("/")
+        parent = posixpath.dirname(cur.rstrip("/")) or "/"
+        self._load_dir(parent)
+
+    def _load_dir(self, path: str):
+        norm = "/" + (path or "/").strip().lstrip("/")
+        self.path_edit.setText(norm)
+        self.list_w.clear()
+        fs = self._fs_provider()
+        if fs is not None:
+            try:
+                entries = fs.ls(norm)
+                self.info_lbl.setText(f"Live HDFS · {len(entries)} item(s) in {norm} (double-click folder to open)")
+                for st in sorted(entries, key=lambda s: (not s.is_dir, s.name.lower())):
+                    tag = "[DIR] " if st.is_dir else "[FILE]"
+                    it = QListWidgetItem(f"{tag}  {st.name}")
+                    it.setData(Qt.UserRole, (st.path, bool(st.is_dir)))
+                    self.list_w.addItem(it)
+                return
+            except Exception:
+                # If start_path is a file or doesn't exist yet (e.g. /output), browse its parent folder
+                parent = posixpath.dirname(norm.rstrip("/")) or "/"
+                if parent != norm:
+                    try:
+                        entries = fs.ls(parent)
+                        self.info_lbl.setText(f"Showing parent {parent} ({norm} not created yet)")
+                        for st in sorted(entries, key=lambda s: (not s.is_dir, s.name.lower())):
+                            tag = "[DIR] " if st.is_dir else "[FILE]"
+                            it = QListWidgetItem(f"{tag}  {st.name}")
+                            it.setData(Qt.UserRole, (st.path, bool(st.is_dir)))
+                            self.list_w.addItem(it)
+                        return
+                    except Exception:
+                        pass
+        # Offline / fallback suggestions
+        known = sorted(set(["/", "/user", "/user/root", "/input", "/output", "/tmp", *self._known_paths()]))
+        self.info_lbl.setText("Not connected to HDFS — choose a known path or type any HDFS path above")
+        for p in known:
+            it = QListWidgetItem(f"[PATH]  {p}")
+            it.setData(Qt.UserRole, (p, False))
+            self.list_w.addItem(it)
+
+    def _on_clicked(self, item: QListWidgetItem):
+        data = item.data(Qt.UserRole)
+        if data:
+            self.path_edit.setText(data[0])
+
+    def _on_double_clicked(self, item: QListWidgetItem):
+        data = item.data(Qt.UserRole)
+        if not data:
+            return
+        path, is_dir = data
+        self.path_edit.setText(path)
+        if is_dir:
+            self._load_dir(path)
+        else:
+            self._accept_selected()
+
+    def _accept_selected(self):
+        self._selected = "/" + (self.path_edit.text().strip() or "/").lstrip("/")
+        self.accept()
+
+    def selected_path(self) -> str:
+        return self._selected
+
+
 class CommandPanel(QWidget):
     """Smart task-oriented form generated from the ecosystem command registry."""
 
@@ -162,10 +297,12 @@ class CommandPanel(QWidget):
     example_copied = Signal(str)
     tool_changed = Signal(str)
 
-    def __init__(self, get_hdfs_path=None, get_local_path=None):
+    def __init__(self, get_hdfs_path=None, get_local_path=None, fs_provider=None, known_hdfs_paths=None):
         super().__init__()
         self._get_hdfs_path = get_hdfs_path or (lambda: "/")
         self._get_local_path = get_local_path or (lambda: "")
+        self._fs_provider = fs_provider or (lambda: None)
+        self._known_hdfs_paths = known_hdfs_paths or (lambda: [])
         self._fields: dict[str, tuple] = {}
         self._dirty: set[str] = set()
         self._recent: list[str] = []
@@ -220,6 +357,18 @@ class CommandPanel(QWidget):
         self.form.setContentsMargins(0, 4, 0, 4)
         lay.addWidget(self.form_widget)
 
+        crit_row = QHBoxLayout()
+        crit_row.setContentsMargins(0, 0, 0, 2)
+        crit_lbl = QLabel("Custom criteria")
+        crit_lbl.setStyleSheet("color:#9aa3af;")
+        self.custom_criteria_edit = QLineEdit()
+        self.custom_criteria_edit.setPlaceholderText("Optional extra flags/args (e.g. --outputformat=csv2, -D mapreduce.job.reduces=4)…")
+        self.custom_criteria_edit.setAccessibleName("Custom command criteria")
+        self.custom_criteria_edit.textChanged.connect(self._update_preview)
+        crit_row.addWidget(crit_lbl)
+        crit_row.addWidget(self.custom_criteria_edit, 1)
+        lay.addLayout(crit_row)
+
         self.err_label = QLabel()
         self.err_label.setWordWrap(True)
         self.err_label.setStyleSheet("color:#ff8f99")
@@ -229,15 +378,13 @@ class CommandPanel(QWidget):
         self.preview_row_widget = QWidget()
         cli_row = QHBoxLayout(self.preview_row_widget)
         cli_row.setContentsMargins(0, 0, 0, 0)
-        self.cli_preview = QLineEdit()
-        self.cli_preview.setReadOnly(True)
-        self.cli_preview.setAccessibleName("Equivalent CLI command")
-        self.cli_preview.setStyleSheet("font-family:Consolas,monospace;background:#1e1e1e;color:#dcdcdc")
+        cli_row.setAlignment(Qt.AlignTop)
+        self.cli_preview = _CliPreviewEdit()
         self.copy_btn = QPushButton("Copy CLI")
-        self.copy_btn.setToolTip("Copy generated CLI command to clipboard")
+        self.copy_btn.setToolTip("Copy full CLI command (including custom criteria or edits) to clipboard")
         self.copy_btn.clicked.connect(self._copy_cli)
         cli_row.addWidget(self.cli_preview, 1)
-        cli_row.addWidget(self.copy_btn)
+        cli_row.addWidget(self.copy_btn, 0, Qt.AlignTop)
         lay.addWidget(self.preview_row_widget)
 
         self.guide_view = QPlainTextEdit()
@@ -343,6 +490,9 @@ class CommandPanel(QWidget):
             return
         self._cmd = ALL_BY_ID[cid]
         self._dirty.clear()
+        self.custom_criteria_edit.blockSignals(True)
+        self.custom_criteria_edit.clear()
+        self.custom_criteria_edit.blockSignals(False)
         self.err_label.hide()
         self.desc_label.setText(self._cmd.description)
         self.risk_badge.setText(self._cmd.risk.upper())
@@ -402,28 +552,40 @@ class CommandPanel(QWidget):
         box = QWidget()
         h = QHBoxLayout(box)
         h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(4)
         edit = QLineEdit(default)
         edit.textEdited.connect(lambda _: self._dirty.add(name))
         edit.textChanged.connect(self._update_preview)
         h.addWidget(edit, 1)
-        if is_local:
-            browse = QPushButton("Browse…")
-            browse.clicked.connect(lambda: self._browse_local(edit, name))
-            h.addWidget(browse)
-        pick = QPushButton("Use selection")
+        browse = QPushButton("Browse…")
+        browse.setToolTip("Browse host files" if is_local else "Browse HDFS folders and files")
+        browse.clicked.connect(
+            (lambda: self._browse_local(edit, name)) if is_local else (lambda: self._browse_hdfs(edit, name))
+        )
+        h.addWidget(browse)
+        pick = QPushButton("Use sel")
         pick.setToolTip("Fill from current tree selection")
         pick.clicked.connect(lambda: self._fill_from_tree(edit, name, is_local))
         h.addWidget(pick)
         return box, edit
 
     def _browse_local(self, edit, name):
-        if self._cmd.id == "get":
+        if name.endswith("_dir"):
+            path = QFileDialog.getExistingDirectory(self, "Select host directory")
+        elif self._cmd.id == "get":
             path, _ = QFileDialog.getSaveFileName(self, "Save download as")
         else:
             path, _ = QFileDialog.getOpenFileName(self, "Select host file")
         if path:
             self._dirty.add(name)
             edit.setText(path)
+
+    def _browse_hdfs(self, edit, name):
+        start = edit.text().strip() or self._get_hdfs_path() or "/"
+        dlg = _HdfsBrowseDialog(start, self._fs_provider, self._known_hdfs_paths, self)
+        if dlg.exec() == QDialog.Accepted:
+            self._dirty.add(name)
+            edit.setText(dlg.selected_path())
 
     def _fill_from_tree(self, edit, name, is_local):
         val = self._get_local_path() if is_local else self._get_hdfs_path()
@@ -435,7 +597,7 @@ class CommandPanel(QWidget):
         for name, (p, _, setter, _) in self._fields.items():
             if name in self._dirty:
                 continue
-            if p.kind == "hdfs_path" and hdfs_path and name in ("path", "remote", "src", "target"):
+            if p.kind == "hdfs_path" and hdfs_path and name in ("path", "remote", "src", "target", "input_path"):
                 setter(hdfs_path)
             elif p.kind == "local_path" and local_path and name in ("local",) and self._cmd.id != "append":
                 setter(local_path)
@@ -473,9 +635,19 @@ class CommandPanel(QWidget):
 
     def _update_preview(self):
         vals = self.current_values()
-        self.cli_preview.setText(self._cmd.to_cli(vals))
+        cli = self._cmd.to_cli(vals)
+        extra = self.custom_criteria_edit.text().strip()
+        if extra:
+            cli = f"{cli} {extra}"
+        self.cli_preview.setText(cli)
         self.cli_preview.setCursorPosition(0)
-        self.guide_view.setPlainText(format_command_reference(self._cmd, vals))
+        ref = format_command_reference(self._cmd, vals)
+        if extra:
+            lines = ref.splitlines()
+            if lines and lines[0].startswith("Full command:"):
+                lines[0] = f"Full command:     {cli}"
+                ref = "\n".join(lines)
+        self.guide_view.setPlainText(ref)
 
     def _copy_cli(self):
         QApplication.clipboard().setText(self.cli_preview.text())

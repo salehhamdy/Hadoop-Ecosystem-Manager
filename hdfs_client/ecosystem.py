@@ -108,7 +108,7 @@ ECOSYSTEM_COMMANDS: list[Command] = [
         "spark_submit", "Spark", "Jobs", "Submit Spark application",
         "Submit a Python or JAR Spark job to the Spark cluster.",
         (
-            Param("app", "App path (.py or .jar)", "text", default="/opt/spark-apps/job.py"),
+            Param("app", "App path (.py or .jar)", "local_path", default="/opt/spark-apps/job.py"),
             Param("master", "Master URL", "text", default="spark://spark-master:7077"),
             Param("deploy_mode", "Deploy mode", "choice", default="client", choices=("client", "cluster")),
             Param("executor_memory", "Executor memory", "text", default="1G", required=False),
@@ -453,11 +453,19 @@ ECOSYSTEM_COMMANDS: list[Command] = [
         "mr_jar", "MapReduce", "Jobs", "Run MapReduce JAR",
         "Submit a compiled MapReduce JAR job via `hadoop jar`.",
         (
-            Param("jar", "JAR file", "text", default="hadoop-mapreduce-examples.jar"),
+            Param("jar", "JAR file", "local_path", default="hadoop-mapreduce-examples.jar"),
             Param("main_class", "Main class", "text", default="wordcount"),
-            Param("args", "Input / output args", "text", default="/input /output"),
+            Param("input_path", "Input path (HDFS)", "hdfs_path", default="/input"),
+            Param("output_path", "Output path (HDFS)", "hdfs_path", default="/output"),
         ),
-        lambda p: f"hadoop jar {_q(p.get('jar'))} {p.get('main_class')} {p.get('args')}",
+        lambda p: (
+            f"hadoop jar {_q(p.get('jar'))} {p.get('main_class')} "
+            + (
+                f"{_q(p.get('input_path'))} {_q(p.get('output_path'))}"
+                if (p.get("input_path") or p.get("output_path"))
+                else str(p.get("args") or "/input /output")
+            )
+        ),
         "`-D mapreduce.job.reduces=N` overrides reducer count; `-libjars` ships extra JARs.",
         "hadoop jar $HADOOP_HOME/share/hadoop/mapreduce/hadoop-mapreduce-examples-*.jar wordcount /in /out",
         "Output HDFS directory must NOT exist beforehand or the job fails with FileAlreadyExistsException.",
@@ -510,7 +518,7 @@ ECOSYSTEM_COMMANDS: list[Command] = [
         "Execute a `.hql` script file with `--hivevar` substitutions.",
         (
             Param("jdbc", "JDBC URL", "text", default="jdbc:hive2://localhost:10000/default"),
-            Param("file", "Script path (.hql)", "text", default="transform.hql"),
+            Param("file", "Script path (.hql)", "local_path", default="transform.hql"),
             Param("hivevar", "hivevar (k=v, optional)", "text", default="", required=False),
         ),
         lambda p: (
@@ -721,8 +729,8 @@ ECOSYSTEM_COMMANDS: list[Command] = [
         "Launch an Apache Flume ingestion agent from a properties config file.",
         (
             Param("name", "Agent name", "text", default="a1"),
-            Param("conf_dir", "Config directory", "text", default="/etc/flume/conf"),
-            Param("conf_file", "Config file", "text", default="/etc/flume/conf/flume.conf"),
+            Param("conf_dir", "Config directory", "local_path", default="/etc/flume/conf"),
+            Param("conf_file", "Config file", "local_path", default="/etc/flume/conf/flume.conf"),
         ),
         lambda p: f"flume-ng agent --name {_q(p.get('name'))} --conf {_q(p.get('conf_dir'))} --conf-file {_q(p.get('conf_file'))} -Dflume.root.logger=INFO,console",
         "--name must match the agent prefix in `flume.conf`; `-Dflume.monitoring.type=http` exposes metrics.",
@@ -735,7 +743,7 @@ ECOSYSTEM_COMMANDS: list[Command] = [
         (
             Param("host", "Avro host", "text", default="localhost"),
             Param("port", "Avro port", "int", default=44444),
-            Param("file", "Input file", "text", default="/var/log/test.log"),
+            Param("file", "Input file", "local_path", default="/var/log/test.log"),
         ),
         lambda p: f"flume-ng avro-client -H {_q(p.get('host'))} -p {int(p.get('port') or 44444)} -F {_q(p.get('file'))}",
         "-H host; -p port; -F file to stream.",
@@ -749,7 +757,7 @@ ECOSYSTEM_COMMANDS: list[Command] = [
         "Submit and start an Oozie workflow/coordinator from `job.properties`.",
         (
             Param("oozie_url", "Oozie URL", "text", default="http://localhost:11000/oozie"),
-            Param("config", "job.properties path", "text", default="job.properties"),
+            Param("config", "job.properties path", "local_path", default="job.properties"),
         ),
         lambda p: f"oozie job -oozie {_q(p.get('oozie_url'))} -config {_q(p.get('config'))} -run",
         "-run combines `-submit` + `-start`; `-dryrun` validates XML without executing.",
@@ -804,7 +812,7 @@ ECOSYSTEM_COMMANDS: list[Command] = [
         "Execute a `.pig` script on MapReduce/Tez or in local mode.",
         (
             Param("mode", "Execution mode", "choice", default="mapreduce", choices=("mapreduce", "tez", "local")),
-            Param("script", "Script path (.pig)", "text", default="transform.pig"),
+            Param("script", "Script path (.pig)", "local_path", default="transform.pig"),
             Param("param", "Parameter (-param k=v)", "text", default="", required=False),
         ),
         lambda p: (
@@ -831,7 +839,7 @@ ECOSYSTEM_COMMANDS: list[Command] = [
     _cmd(
         "pig_check_syntax", "Pig", "Scripts", "Check Pig script syntax",
         "Parse and validate a `.pig` script without submitting a cluster job.",
-        (Param("script", "Script path (.pig)", "text", default="transform.pig"),),
+        (Param("script", "Script path (.pig)", "local_path", default="transform.pig"),),
         lambda p: f"pig -c {_q(p.get('script'))}",
         "-c/--check validates syntax and parameter substitution.",
         "pig -c -param dt=2026-11-30 transform.pig",
@@ -861,7 +869,7 @@ ECOSYSTEM_COMMANDS: list[Command] = [
         "Execute a SQL script file with `--var` variable substitution.",
         (
             Param("host", "Impala daemon host:port", "text", default="localhost:21000"),
-            Param("file", "SQL file", "text", default="query.sql"),
+            Param("file", "SQL file", "local_path", default="query.sql"),
             Param("var", "Variable (--var=k=v, optional)", "text", default="", required=False),
         ),
         lambda p: (
@@ -913,7 +921,7 @@ ECOSYSTEM_COMMANDS: list[Command] = [
         (
             Param("server", "Coordinator URL", "text", default="http://localhost:8080"),
             Param("catalog", "Catalog", "text", default="hive"),
-            Param("file", "SQL file", "text", default="query.sql"),
+            Param("file", "SQL file", "local_path", default="query.sql"),
         ),
         lambda p: f"trino --server {_q(p.get('server'))} --catalog {_q(p.get('catalog'))} --file {_q(p.get('file'))}",
         "--file executes statements from disk; --progress prints live stage progress.",
