@@ -19,14 +19,15 @@ HDFS · YARN · MapReduce · Hive · Spark (`spark-shell`, `spark-submit`, PySpa
 ## Features
 
 - **Dual-pane explorer**: Host and HDFS trees side by side with drag-and-drop uploads/downloads, inline filtering, column sorting, and interactive 3×3 UNIX permission editing.
-- **Smart transport & auto-disconnect detection**: Prefers **HttpFS** (`:14000`) to avoid Docker DataNode redirect issues, falls back to **WebHDFS** (`:9870`) with host-map rewriting, runs 6-step **Test connection** diagnostics, and monitors connection health every 5s to flag stopped containers immediately.
-- **107 commands across 17 tools**: Dynamic parameter forms with **Use selection**, live **CLI preview**, **Copy CLI**, `Ctrl+K` **Command Palette**, persistent **Recent…** history, 5-part command guides, and `SAFE` / `CAUTION` / `DESTRUCTIVE` risk badges with protected-path confirmations.
+- **Smart transport, zero-config Docker discovery & disconnect detection**: Automatically discovers local Docker containers (HDFS NameNode, HttpFS, DataNodes + `host_map`, Spark, Kafka, Kafka UI, Airflow, Jupyter, YARN, Hive, HBase, ZooKeeper, Trino) even when stopped, prefers **HttpFS** (`:14000`) with **WebHDFS** (`:9870`) fallback, runs 6-step **Test connection** diagnostics, and monitors connection health with a dismissible (`×`) alert banner.
+- **107 commands across 17 tools**: Dynamic parameter forms with **Use selection**, live **CLI preview**, **Copy CLI**, `Ctrl+K` **Command Palette**, persistent **Recent…** history, 5-part command guides, and `SAFE` / `CAUTION` / `DESTRUCTIVE` risk badges with customizable protected-path confirmations.
 - **40 HDFS operations**: Includes streaming `put`, `get`, `cp`, `merge`, `getmerge`, `move_from_local`, `move_to_local`, `ls`, `stat`, `du`, `df`, `count`, `head`, `tail`, `cat`, `text`, `find`, `checksum`, `blocks`, `chmod`, `chown`, `setrep`, `getfacl`, `setfacl`, `fsck`, `safemode`, `snapshot`, `quota`, `balancer`, `expunge`, and `cluster_report`.
 - **Dynamic Tool Manager**: Swaps the middle pane beside Host when switching tools to inspect live **Spark Standalone** apps/workers, **Kafka** topics/groups, **Airflow** health/DAGs, and **Docker** containers (`Start`, `Stop`, `Restart`, `View logs`).
 - **Rich File & Folder Preview (`Space`)**: Preview Host and HDFS folders, `.pdf`, `.xlsx` (multi-sheet), `.docx`, `.csv`/`.tsv`, `.parquet`, `.md` (rendered + raw), `.zip`/`.jar`/`.tar`/`.gz`, images (zoom), and text/binary (UTF-8, UTF-16, Windows-1256 Arabic, Hex, `Ctrl+F` search, **Open externally**).
-- **Ecosystem Dashboard tab**: Service status tiles, collapsible other ecosystem tools, 4 key metric cards (HDFS capacity, Spark cluster, Kafka, Airflow), running applications & active transfers, Airflow pipelines, recent commands/alerts, and auto-refresh.
-- **Docker tab**: Dedicated container manager to list, filter, multi-select **Start / Stop / Restart / View logs**, **Start all stopped**, launch **Docker Desktop**, or run **Docker Compose Up (`-d`) / Down** directly from inside the app.
+- **Two Ecosystem Dashboards (`Dashboard Conc` & `Full Dash`)**: Choose between the concise 5-service dashboard (with collapsible extra tools) or **Full Dash** displaying all **16 ecosystem services + Jupyter + Custom** in one unified grid, 4 key metric cards, running applications & active transfers, Airflow pipelines, recent commands/alerts, and `Auto: Off / 5s / 15s / 30s` refresh.
+- **Docker Desktop-style Docker tab**: Groups containers by Docker Compose stack with collapsible child rows, badges auto-detected containers in the **`Detected`** column, provides per-row inline **▶ Start / ■ Stop / ↻ / Logs** actions (with parallel multi-container stack log fetching), **Start all stopped** / **Stop all running**, **Auto-Configure**, **Launch Docker Desktop**, and **Compose Up (`-d`) / Down**.
 - **MemoDirectory tab**: Persistent, day-grouped chronological memory saved as UTF-8 **NDJSON** in `memo/YYYY-MM-DD.ndjson`, automatically recording actions, commands, files, transfers, connections, and tasks with manual note/decision capture, search/type/date-range filters, and `.ndjson` / `.md` / `.json` / `.csv` export.
+- **Settings tab**: Sticky-sidebar settings screen (`User`, `Connection`, `Appearance`, `Commands and safety`, `Dashboard & paths`, `Notifications`, `Keyboard shortcuts`) with auto-saving pill switches, segmented selectors, `+ New` / `Delete` profile management, live **Auto-detected containers** table, density & text-size scaling, start folder in HDFS, and editable protected paths.
 - **Bottom workbench tabs**: **Output**, sortable **Table** (CSV export), **Transfers** queue (progress, speed, cancel), embedded **Terminal (`Ctrl+T`)**, and rotating **Log** (`~/.hdfs_client/logs/hdfs_client.log`).
 
 ---
@@ -76,9 +77,9 @@ See the full **[User Manual](USER_MANUAL.md)** for step-by-step documentation of
 ## Architecture
 
 ```text
-GUI (Workspace | Dashboard | Docker | MemoDirectory)
+GUI (Workspace | Dashboard Conc | Full Dash | Docker | MemoDirectory | Settings)
   → Background Workers (QThreadPool)
-  → Command Registry / Ecosystem Catalog / Console Router
+  → Auto-Discovery / Command Registry / Ecosystem Catalog / Console Router
   → Core FileSystem & Service Probes
   → Transport (HttpFS → WebHDFS + host_map → Docker exec)
   → Cluster
@@ -102,6 +103,7 @@ Hadoop-Ecosystem-Manager/
 └── hdfs_client/
     ├── __init__.py
     ├── __main__.py           # `python -m hdfs_client` entry point
+    ├── autodiscover.py       # Zero-config Docker container & port auto-discovery
     ├── commands.py           # 40 HDFS commands & parameter validation
     ├── console.py            # Terminal parser & ecosystem CLI router
     ├── diagnostics.py        # 6-step Docker / NameNode / HttpFS checks
@@ -116,11 +118,12 @@ Hadoop-Ecosystem-Manager/
     └── gui/
         ├── branding.py       # Vector logo & Windows taskbar AppUserModelID
         ├── command_panel.py  # Dynamic forms, PermWidget, Ctrl+K palette
-        ├── dashboard_tab.py  # Full-page Hadoop Ecosystem Dashboard tab
-        ├── docker_tab.py     # Dedicated Docker container & Compose manager tab
-        ├── main_window.py    # MainWindow (Workspace | Dashboard | Docker | MemoDirectory)
+        ├── dashboard_tab.py  # Concise & Full Ecosystem Dashboard tabs
+        ├── docker_tab.py     # Grouped Compose stack & container manager tab
+        ├── main_window.py    # MainWindow (6 top-level tabs & async orchestration)
         ├── memo_tab.py       # MemoDirectory day-grouped timeline UI
         ├── preview.py        # Multi-format File & Folder Preview dialog
+        ├── settings_tab.py   # Sticky-nav Settings screen with live auto-save
         ├── terminal_widget.py
         ├── tool_workspace.py # Live cluster probes & dynamic per-tool manager
         ├── widgets.py        # Stylesheet, ResultTable, TransfersPanel, trees

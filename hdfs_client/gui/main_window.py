@@ -1,3 +1,4 @@
+import concurrent.futures
 import datetime
 import html
 import json
@@ -120,7 +121,8 @@ class MainWindow(QMainWindow):
         self.profiles = profiles or load_profiles()
         self.fs_factory, self.checks = fs_factory, checks
         self.fs: FileSystem | None = None
-        self.pool = QThreadPool.globalInstance()
+        self.pool = QThreadPool(self)
+        self.pool.setMaxThreadCount(6)
         self._tasks = set()
         self._mgr_pool = QThreadPool(self)
         self._mgr_pool.setMaxThreadCount(4)
@@ -468,6 +470,7 @@ class MainWindow(QMainWindow):
         self.settings_tab = SettingsTab(self.profiles, self.memo.dir_path, self.logger.path, sorted(PROTECTED))
         self.settings_tab.back_to_dashboard_requested.connect(lambda: self.view_tabs.setCurrentWidget(self.dashboard_tab))
         self.settings_tab.profile_saved.connect(self._on_profile_saved)
+        self.settings_tab.profiles_list_changed.connect(self._on_profiles_list_changed)
         self.settings_tab.settings_applied.connect(self._on_settings_applied)
         self.settings_tab.reset_requested.connect(self._on_settings_reset)
         self.settings_tab.auto_detect_requested.connect(lambda: self.auto_detect_docker(silent=False))
@@ -505,6 +508,7 @@ class MainWindow(QMainWindow):
         self.status.clicked.connect(self.test_connection)
         self.palette_btn.clicked.connect(self.open_palette)
         self.terminal_btn.clicked.connect(self.focus_terminal)
+        self.profile_box.currentIndexChanged.connect(self._on_top_profile_changed)
         self.user_edit.textChanged.connect(lambda _: self._update_status_bar())
 
         self.hdfs_tree.currentItemChanged.connect(lambda *_: self._on_selection_changed())
@@ -596,6 +600,17 @@ class MainWindow(QMainWindow):
                     self._prefs.update({k: v for k, v in loaded.items() if k in self._prefs})
             except ValueError:
                 pass
+        if prot_raw := s.value("protected_paths_json", "", type=str):
+            try:
+                prot = json.loads(prot_raw)
+                if isinstance(prot, list) and prot:
+                    cleaned = {"/"} | {("/" + str(x).strip().lstrip("/")) for x in prot if str(x).strip()}
+                    PROTECTED.clear()
+                    PROTECTED.update(cleaned)
+                    self.settings_tab.set_protected_paths(sorted(PROTECTED))
+            except ValueError:
+                pass
+        self._apply_live_prefs()
         for i in range(self.view_tabs.count()):
             if self.view_tabs.tabText(i) == self._startup_tab_name:
                 self.view_tabs.setCurrentIndex(i)
@@ -619,6 +634,7 @@ class MainWindow(QMainWindow):
         s.setValue("startup_tab", self._startup_tab_name)
         s.setValue("auto_discover", self._auto_discover)
         s.setValue("prefs_json", json.dumps(self._prefs))
+        s.setValue("protected_paths_json", json.dumps(sorted(PROTECTED)))
 
     # -- host & hdfs filtering ------------------------------------------------
     def _apply_host_filter(self, parent_idx):
@@ -979,7 +995,8 @@ class MainWindow(QMainWindow):
         self.health_chip.setStyleSheet("padding:2px 8px;border-radius:4px;background:#471d22;color:#ff8f99")
         self.banner.setText(f"Connection lost: {reason} — Start the cluster/container and click Connect.")
         self.banner.set_theme("error")
-        self.banner.show()
+        if self._prefs.get("notif_down", True):
+            self.banner.show()
         self._update_button_states()
         self._update_status_bar()
         p = self.current_profile()
@@ -1024,6 +1041,9 @@ class MainWindow(QMainWindow):
             self._update_status_bar()
             self._update_button_states()
             self.refresh()
+            sdir = "/" + (self._prefs.get("start_dir") or "/").strip().lstrip("/")
+            if sdir != "/":
+                self._open_start_dir(sdir)
             self._refresh_health()
             if self._heartbeat_ms > 0:
                 self._health_timer.setInterval(self._heartbeat_ms)
@@ -1060,6 +1080,23 @@ class MainWindow(QMainWindow):
         self._record_memo("connection", f"Disconnected from {self.current_profile().name}", outcome="info", tool="HDFS")
         self.log("Disconnected from HDFS", "info")
 
+    def _open_start_dir(self, sdir: str):
+        if not self.fs:
+            return
+        self.hdfs_path_edit.setText(sdir)
+        fs = self.fs
+
+        def work(_):
+            return fs.ls(sdir)
+
+        def ok(entries):
+            if self._closed or self.fs is not fs:
+                return
+            self.hdfs_path_edit.setText(sdir)
+            self.result_table.show_entries(entries)
+
+        self.run(work, ok, err=lambda _: None)
+
     # -- tree & selection -----------------------------------------------------
     def refresh(self):
         if not self._need_fs():
@@ -1092,19 +1129,30 @@ class MainWindow(QMainWindow):
             self._load(item)
 
     def _load(self, item):
+        fs = self.fs
+        if fs is None:
+            return
         path = item.data(0, Qt.UserRole)
         item.setData(0, Qt.UserRole + 2, True)
 
         def fill(entries):
-            self.hdfs_tree.setSortingEnabled(False)
-            item.takeChildren()
-            for st in sorted(entries, key=lambda s: (not s.is_dir, s.name.lower())):
-                item.addChild(self._item(st.path, st.name, st.is_dir, st))
-            self.hdfs_tree.setSortingEnabled(True)
+            if self._closed or self.fs is not fs:
+                return
+            try:
+                if item.treeWidget() is None:
+                    return
+                self.hdfs_tree.setSortingEnabled(False)
+                item.takeChildren()
+                for st in sorted(entries, key=lambda s: (not s.is_dir, s.name.lower())):
+                    item.addChild(self._item(st.path, st.name, st.is_dir, st))
+                self.hdfs_tree.setSortingEnabled(True)
+            except RuntimeError:
+                return
             self._apply_hdfs_filter()
-            self.result_table.show_entries(entries)
+            if path != "/" or self.hdfs_path_edit.text().strip() in ("", "/"):
+                self.result_table.show_entries(entries)
 
-        self.run(lambda _: self.fs.ls(path), fill, f"ls {path}")
+        self.run(lambda _: fs.ls(path), fill, f"ls {path}")
 
     def _known_hdfs_paths(self) -> list[str]:
         out = []
@@ -1174,11 +1222,13 @@ class MainWindow(QMainWindow):
         else:
             self.sel_status.setText("No selection")
         p = self.current_profile()
+        dname = (self._prefs.get("display_name") or "").strip()
+        dtag = f" ({dname})" if dname and dname != "HDFS User" else ""
         if p.user == "root" and self._prefs.get("root_warn", True):
-            self.user_status.setText("Warning: root user")
+            self.user_status.setText(f"Warning: root user{dtag}")
             self.user_status.setStyleSheet("color:#ffd26a;padding:0 8px")
         else:
-            self.user_status.setText(f"User: {p.user}")
+            self.user_status.setText(f"User: {p.user}{dtag}")
             self.user_status.setStyleSheet("color:#9ca3af;padding:0 8px")
         if self.fs:
             tname = getattr(self.fs.t, "transport_name", type(self.fs.t).__name__)
@@ -1348,9 +1398,11 @@ class MainWindow(QMainWindow):
                     self.log(f"Auto-configured Docker profile '{p.name}': {msg}", "ok")
                     self._record_feed(f"Auto-configured Docker ({len(summary)} services)", "ok")
                     self._record_memo("decision", f"Auto-configured Docker: {p.name}", detail="\n".join(summary), outcome="ok", tool="Docker", target=p.webhdfs_url)
-                    self.docker_tab.refresh()
-                    self.dashboard_tab.refresh()
-                    self.full_dashboard_tab.refresh()
+                    if self.view_tabs.currentWidget() is self.docker_tab:
+                        self.docker_tab.refresh()
+                    for dash in (self.dashboard_tab, self.full_dashboard_tab):
+                        if self.view_tabs.currentWidget() is dash:
+                            dash.refresh()
             elif not silent:
                 hint = "No operable Hadoop/ecosystem Docker containers found. Start Docker Desktop or containers first."
                 self.docker_tab.show_output("Auto-Configure Docker", hint)
@@ -1382,6 +1434,45 @@ class MainWindow(QMainWindow):
         self.log(f"Saved profile {p.name} ({p.host}:{p.port}, transport={p.transport})", "ok")
         self._record_memo("decision", f"Updated profile: {p.name}", detail=f"{p.host}:{p.port} · httpfs:{p.httpfs_port} · user={p.user}", outcome="ok", tool="Settings")
 
+    def _on_top_profile_changed(self, idx: int):
+        if not (0 <= idx < len(self.profiles)):
+            return
+        p = self.profiles[idx]
+        self.user_edit.setText(p.user)
+        self.docker_tab.set_detected_map(detected_containers_map(p))
+        self._update_status_bar()
+        if self.view_tabs.currentWidget() is self.settings_tab:
+            self.settings_tab.sync_from_state(
+                idx, self._heartbeat_ms, self.dashboard_tab.auto_refresh_box.currentIndex(),
+                self._startup_tab_name, self.docker_tab.compose_edit.text().strip(),
+                self.show_hidden_cb.isChecked(), self._auto_discover, extra=self._prefs,
+            )
+
+    def _on_profiles_list_changed(self, active_idx: int):
+        self.profile_box.blockSignals(True)
+        self.profile_box.clear()
+        for p in self.profiles:
+            self.profile_box.addItem(p.name)
+        idx = max(0, min(active_idx, len(self.profiles) - 1))
+        self.profile_box.setCurrentIndex(idx)
+        self.profile_box.blockSignals(False)
+        self.user_edit.setText(self.profiles[idx].user)
+        self.docker_tab.set_detected_map(detected_containers_map(self.profiles[idx]))
+        if self._use_settings:
+            try:
+                save_profiles(self.profiles)
+            except OSError as e:
+                self.log(f"Could not save profiles.json: {e}", "error")
+        self._save_settings()
+        self._update_status_bar()
+
+    def _apply_live_prefs(self):
+        self.cmd_panel.set_preview_visible(bool(self._prefs.get("show_preview", True)))
+        sz = {"Small": "12px", "Medium": "13px", "Large": "15px"}.get(str(self._prefs.get("text_size", "Medium")), "13px")
+        compact = str(self._prefs.get("density", "Comfortable")) == "Compact"
+        row_qss = "QTreeView::item,QTreeWidget::item,QTableWidget::item{padding:1px 4px;}" if compact else ""
+        self.setStyleSheet(APP_QSS + f"\nQMainWindow,QDialog{{font-size:{sz};}}\n{row_qss}")
+
     def _on_settings_applied(self, payload: dict):
         self._heartbeat_ms = int(payload.get("heartbeat_ms", 5000))
         if self._heartbeat_ms > 0:
@@ -1404,11 +1495,15 @@ class MainWindow(QMainWindow):
         for k in list(self._prefs):
             if k in payload:
                 self._prefs[k] = payload[k]
+        self._apply_live_prefs()
         self._update_status_bar()
         self._save_settings()
         self.log("Applied and saved application settings", "ok")
 
     def _on_settings_reset(self):
+        PROTECTED.clear()
+        PROTECTED.update({"/", "/user", "/tmp"})
+        self.settings_tab.set_protected_paths(sorted(PROTECTED))
         self._on_settings_applied({
             "heartbeat_ms": 5000,
             "auto_refresh_idx": 0,
@@ -1435,7 +1530,8 @@ class MainWindow(QMainWindow):
 
     def _on_protected_paths_changed(self, paths: list[str]):
         PROTECTED.clear()
-        PROTECTED.update(paths)
+        PROTECTED.update({"/" } | set(paths))
+        self._save_settings()
         self.log(f"Protected paths updated: {', '.join(sorted(PROTECTED))}", "info")
 
     def _record_memo(self, entry_type: str, title: str, detail: str = "", outcome: str = "ok", tool: str = "", target: str = ""):
@@ -1493,7 +1589,7 @@ class MainWindow(QMainWindow):
         if not targets:
             return
         names_txt = ", ".join(targets)
-        if action in ("stop", "restart"):
+        if action in ("stop", "restart") and self._prefs.get("confirm_destructive", True):
             r = QMessageBox.warning(
                 self, f"Container {action}",
                 f"{action.title()} Docker container(s):\n{names_txt}?",
@@ -1503,15 +1599,17 @@ class MainWindow(QMainWindow):
                 return
         def work(_):
             if action == "logs" and len(targets) > 1:
-                chunks = []
-                for name in targets:
+                def _fetch_one(name: str) -> str:
                     res = subprocess.run(
                         ["docker", "logs", "--tail", "40", name],
                         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
                     )
                     out = "\n".join(part for part in (res.stdout.strip(), res.stderr.strip()) if part)
                     body = out if res.returncode == 0 else f"(error: {out or res.returncode})"
-                    chunks.append(f"===== {name} =====\n{body or '(no output)'}")
+                    return f"===== {name} =====\n{body or '(no output)'}"
+
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(targets))) as ex:
+                    chunks = list(ex.map(_fetch_one, targets))
                 return "\n\n".join(chunks)
             args = ["docker", "logs", "--tail", "200", targets[0]] if action == "logs" else ["docker", action, *targets]
             res = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
@@ -1535,10 +1633,12 @@ class MainWindow(QMainWindow):
                 self.docker_tab.show_output(f"docker {action} {names_txt}", out)
                 self._record_feed(f"docker {action} {names_txt}", "ok")
                 self._record_memo("task", f"Container {action}: {names_txt}", detail=out, outcome="ok", tool="Docker", target=names_txt)
-                self.docker_tab.refresh()
+                if self.view_tabs.currentWidget() is self.docker_tab:
+                    self.docker_tab.refresh()
                 self.tool_manager.refresh()
-                self.dashboard_tab.refresh()
-                self.full_dashboard_tab.refresh()
+                for dash in (self.dashboard_tab, self.full_dashboard_tab):
+                    if self.view_tabs.currentWidget() is dash:
+                        dash.refresh()
 
         def on_err(e):
             self.docker_tab.show_output(f"docker {action} {names_txt} (failed)", str(e))
@@ -1547,7 +1647,7 @@ class MainWindow(QMainWindow):
         self.run(work, ok, f"docker {action} {names_txt}", err=on_err)
 
     def _compose_action(self, compose_file: str, action: str):
-        if action == "down":
+        if action == "down" and self._prefs.get("confirm_destructive", True):
             r = QMessageBox.warning(
                 self, "Docker Compose Down",
                 f"Stop and remove containers defined in:\n{compose_file}?",
@@ -1570,10 +1670,12 @@ class MainWindow(QMainWindow):
             self.docker_tab.show_output(f"docker compose {action}", out)
             self._record_feed(f"docker compose {action} ({os.path.basename(compose_file)})", "ok")
             self._record_memo("task", f"Docker Compose {action}", detail=f"{compose_file}\n{out[:300]}", outcome="ok", tool="Docker", target=compose_file)
-            self.docker_tab.refresh()
+            if self.view_tabs.currentWidget() is self.docker_tab:
+                self.docker_tab.refresh()
             self.tool_manager.refresh()
-            self.dashboard_tab.refresh()
-            self.full_dashboard_tab.refresh()
+            for dash in (self.dashboard_tab, self.full_dashboard_tab):
+                if self.view_tabs.currentWidget() is dash:
+                    dash.refresh()
 
         def on_err(e):
             self.docker_tab.show_output(f"docker compose {action} (failed)", str(e))
@@ -1783,6 +1885,8 @@ class MainWindow(QMainWindow):
             self.transfers.finish_transfer(row_id, "Done")
             self.dashboard_tab.refresh_transfers_only()
             self.full_dashboard_tab.refresh_transfers_only()
+            if self._prefs.get("notif_xfer", True):
+                self.statusBar().showMessage(f"Transfer finished: {os.path.basename(src) or src} → {dst}", 4000)
             self._record_memo("transfer", f"{direction}: {os.path.basename(src) or src} → {dst}", detail=f"{src} → {dst}", outcome="ok", tool="HDFS", target=dst)
             if on_done_any:
                 on_done_any()
@@ -1818,7 +1922,8 @@ class MainWindow(QMainWindow):
         target = str(params.get("path") or params.get("src") or "").strip()
         if cmd.id == "rm" and target == "/":
             return self.log("Refusing to delete /", "error")
-        if cmd.risk == "destructive" or (cmd.id in ("rm", "mv", "truncate", "concat") and target in PROTECTED):
+        is_protected_mut = cmd.id in ("rm", "mv", "truncate", "concat") and target in PROTECTED
+        if is_protected_mut or (cmd.risk == "destructive" and self._prefs.get("confirm_destructive", True)):
             warn = "\n\nThis is a PROTECTED path." if target in PROTECTED else ""
             r = QMessageBox.warning(
                 self, cmd.label,
@@ -1861,6 +1966,8 @@ class MainWindow(QMainWindow):
             text, entries = res
             detail = f"{cli}\n{str(text)[:300]}" if text else cli
             self._record_memo("command", f"{cmd.label} ({cmd.id})", detail=detail, outcome="ok", tool=cmd.tool, target=target)
+            if self._prefs.get("notif_cmd", True):
+                self.statusBar().showMessage(f"Completed: {cli}", 4000)
             if text:
                 self.output_view.setPlainText(str(text))
                 self.bottom_tabs.setCurrentWidget(self.output_view)
@@ -2025,18 +2132,20 @@ class MainWindow(QMainWindow):
             return
         if path == "/":
             return self.log("Refusing to delete /", "error")
-        warn = "\n\nThis is a PROTECTED path." if path in PROTECTED else ""
-        what = "folder and everything in it" if is_dir else "file"
-        r = QMessageBox.warning(self, "Delete", f"Permanently delete {what}?\n{path}{warn}\n\nHDFS trash is not used.",
-                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-        if r == QMessageBox.Yes:
-            self.cmd_panel.record_recent("rm")
-            parent = posixpath.dirname(path)
-            self.run(
-                lambda _: self.fs.rm(path, recursive=bool(is_dir)),
-                lambda _: (self._reload_dir(parent), self._record_memo("file", f"Deleted {path}", detail="recursive" if is_dir else "file", outcome="warn", tool="HDFS", target=path)),
-                f"rm {path}",
-            )
+        if path in PROTECTED or self._prefs.get("confirm_destructive", True):
+            warn = "\n\nThis is a PROTECTED path." if path in PROTECTED else ""
+            what = "folder and everything in it" if is_dir else "file"
+            r = QMessageBox.warning(self, "Delete", f"Permanently delete {what}?\n{path}{warn}\n\nHDFS trash is not used.",
+                                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if r != QMessageBox.Yes:
+                return
+        self.cmd_panel.record_recent("rm")
+        parent = posixpath.dirname(path)
+        self.run(
+            lambda _: self.fs.rm(path, recursive=bool(is_dir)),
+            lambda _: (self._reload_dir(parent), self._record_memo("file", f"Deleted {path}", detail="recursive" if is_dir else "file", outcome="warn", tool="HDFS", target=path)),
+            f"rm {path}",
+        )
 
 
 def main():

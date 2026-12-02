@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QComboBox, QF
                                QScrollArea, QSizePolicy, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..autodiscover import detected_service_rows
+from ..profile import Profile
 from .widgets import set_role
 
 _URL_RE = re.compile(r"^https?://[^\s/:]+(:\d{1,5})?(/\S*)?$")
@@ -146,6 +147,7 @@ class SettingsTab(QWidget):
 
     back_to_dashboard_requested = Signal()
     profile_saved = Signal(int, dict)          # (profile_index, updated_fields)
+    profiles_list_changed = Signal(int)        # active_profile_index after add/delete
     settings_applied = Signal(dict)            # full settings dict
     reset_requested = Signal()
     auto_detect_requested = Signal()
@@ -388,9 +390,27 @@ class SettingsTab(QWidget):
         for p in self._profiles:
             self.profile_box.addItem(p.name)
         self.profile_box.currentIndexChanged.connect(self._load_profile_fields)
+        self.add_profile_btn = QPushButton("+ New")
+        self.add_profile_btn.setStyleSheet(_BTN_QSS)
+        self.add_profile_btn.setCursor(Qt.PointingHandCursor)
+        self.add_profile_btn.setToolTip("Add a new connection profile")
+        self.add_profile_btn.clicked.connect(self._on_add_profile)
+        self.delete_profile_btn = QPushButton("Delete")
+        self.delete_profile_btn.setStyleSheet(_DANGER_OUTLINE_QSS)
+        self.delete_profile_btn.setCursor(Qt.PointingHandCursor)
+        self.delete_profile_btn.setToolTip("Delete the selected connection profile")
+        self.delete_profile_btn.setEnabled(len(self._profiles) > 1)
+        self.delete_profile_btn.clicked.connect(self._on_delete_profile)
+
+        prof_pick_row = QHBoxLayout()
+        prof_pick_row.setSpacing(6)
+        prof_pick_row.addWidget(self.profile_box, 1)
+        prof_pick_row.addWidget(self.add_profile_btn, 0)
+        prof_pick_row.addWidget(self.delete_profile_btn, 0)
+
         self.nn_container_edit = QLineEdit("namenode")
         self.nn_container_edit.editingFinished.connect(self._auto_save_profile_and_settings)
-        g.addWidget(self.profile_box, 1, 0)
+        g.addLayout(prof_pick_row, 1, 0)
         g.addWidget(self.nn_container_edit, 1, 1)
 
         g.addWidget(_lbl("<b>Host</b>", "color:#e8eaed;font-size:13px;"), 2, 0)
@@ -674,14 +694,40 @@ class SettingsTab(QWidget):
                 w.setParent(None)
                 w.deleteLater()
         for path in self._protected_paths:
-            chip = QLabel(path)
-            chip.setStyleSheet(_CHIP_QSS)
-            self.chips_lay.addWidget(chip)
+            if path == "/":
+                chip = QLabel("/")
+                chip.setStyleSheet(_CHIP_QSS)
+                chip.setToolTip("Root path / is always protected")
+                self.chips_lay.addWidget(chip)
+            else:
+                btn = QPushButton(f"{path}  ×")
+                btn.setCursor(Qt.PointingHandCursor)
+                btn.setToolTip(f"Click to remove {path} from protected paths")
+                btn.setStyleSheet(
+                    "QPushButton{background:#14161a;color:#e8eaed;border:1px solid #3a414d;border-radius:12px;"
+                    "padding:4px 12px;font-family:Consolas,monospace;font-size:12px;}"
+                    "QPushButton:hover{border-color:#ef4444;color:#fca5a5;}"
+                )
+                btn.clicked.connect(lambda _=False, p=path: self.remove_protected_path(p))
+                self.chips_lay.addWidget(btn)
         add_btn = QPushButton("Add path")
         add_btn.setStyleSheet(_BTN_QSS)
         add_btn.setCursor(Qt.PointingHandCursor)
         add_btn.clicked.connect(self._on_add_protected_path)
         self.chips_lay.addWidget(add_btn)
+
+    def set_protected_paths(self, paths: list[str]):
+        cleaned = ["/"] + sorted({("/" + p.strip().lstrip("/")) for p in (paths or []) if p and p.strip() and p.strip() != "/"})
+        self._protected_paths = cleaned
+        self._render_protected_chips()
+
+    def remove_protected_path(self, path: str):
+        if path == "/" or path not in self._protected_paths:
+            return
+        self._protected_paths.remove(path)
+        self._render_protected_chips()
+        self.protected_paths_changed.emit(list(self._protected_paths))
+        self._mark_saved("Saved just now")
 
     def _on_add_protected_path(self):
         path, ok = QInputDialog.getText(self, "Add protected path", "HDFS path to protect (e.g. /data):")
@@ -692,6 +738,59 @@ class SettingsTab(QWidget):
                 self._render_protected_chips()
                 self.protected_paths_changed.emit(list(self._protected_paths))
                 self._mark_saved("Saved just now")
+
+    def _rebuild_profile_combo(self, select_idx: int):
+        prev = self._syncing
+        self._syncing = True
+        try:
+            self.profile_box.clear()
+            for p in self._profiles:
+                self.profile_box.addItem(p.name)
+            idx = max(0, min(select_idx, len(self._profiles) - 1))
+            self.profile_box.setCurrentIndex(idx)
+            self.delete_profile_btn.setEnabled(len(self._profiles) > 1)
+        finally:
+            self._syncing = prev
+        self._load_profile_fields(self.profile_box.currentIndex())
+
+    def _on_add_profile(self):
+        name, ok = QInputDialog.getText(self, "New profile", "Profile name (e.g. staging-cluster):")
+        if not ok or not name.strip():
+            return
+        clean = name.strip()
+        if any(p.name == clean for p in self._profiles):
+            self.status_lbl.setText(f"● Profile '{clean}' already exists")
+            self.status_lbl.setStyleSheet("color:#fbbf24;font-size:13px;background:transparent;border:none;")
+            return
+        cur = self._profiles[self.profile_box.currentIndex()] if self._profiles else Profile()
+        new_p = Profile(
+            name=clean, host=cur.host, port=cur.port, httpfs_port=cur.httpfs_port,
+            user=cur.user, transport=cur.transport, docker=cur.docker,
+            namenode_container=cur.namenode_container, host_map=dict(cur.host_map),
+        )
+        self._profiles.append(new_p)
+        new_idx = len(self._profiles) - 1
+        self._rebuild_profile_combo(new_idx)
+        self.profiles_list_changed.emit(new_idx)
+        self._mark_saved(f"Created profile '{clean}'")
+
+    def _on_delete_profile(self):
+        if len(self._profiles) <= 1:
+            return
+        idx = self.profile_box.currentIndex()
+        pname = self._profiles[idx].name
+        r = QMessageBox.warning(
+            self, "Delete profile?",
+            f"Delete connection profile '{pname}'?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        if r != QMessageBox.Yes:
+            return
+        del self._profiles[idx]
+        next_idx = max(0, idx - 1)
+        self._rebuild_profile_combo(next_idx)
+        self.profiles_list_changed.emit(next_idx)
+        self._mark_saved(f"Deleted profile '{pname}'")
 
     def _on_clear_history(self):
         r = QMessageBox.warning(
@@ -721,8 +820,11 @@ class SettingsTab(QWidget):
                         auto_discover: bool = True, extra: dict | None = None):
         self._syncing = True
         try:
-            if 0 <= profile_idx < self.profile_box.count():
+            if self.profile_box.count() != len(self._profiles):
+                self._rebuild_profile_combo(profile_idx)
+            elif 0 <= profile_idx < self.profile_box.count():
                 self.profile_box.setCurrentIndex(profile_idx)
+            self.delete_profile_btn.setEnabled(len(self._profiles) > 1)
             self._load_profile_fields(self.profile_box.currentIndex())
             hb_map = {0: 0, 5_000: 1, 10_000: 2, 30_000: 3}
             self.heartbeat_box.setCurrentIndex(hb_map.get(heartbeat_ms, 1))

@@ -226,7 +226,9 @@ class CommandPanel(QWidget):
         self.err_label.hide()
         lay.addWidget(self.err_label)
 
-        cli_row = QHBoxLayout()
+        self.preview_row_widget = QWidget()
+        cli_row = QHBoxLayout(self.preview_row_widget)
+        cli_row.setContentsMargins(0, 0, 0, 0)
         self.cli_preview = QLineEdit()
         self.cli_preview.setReadOnly(True)
         self.cli_preview.setAccessibleName("Equivalent CLI command")
@@ -236,7 +238,7 @@ class CommandPanel(QWidget):
         self.copy_btn.clicked.connect(self._copy_cli)
         cli_row.addWidget(self.cli_preview, 1)
         cli_row.addWidget(self.copy_btn)
-        lay.addLayout(cli_row)
+        lay.addWidget(self.preview_row_widget)
 
         self.guide_view = QPlainTextEdit()
         self.guide_view.setReadOnly(True)
@@ -296,6 +298,9 @@ class CommandPanel(QWidget):
         self._recent = [cmd_id] + [c for c in self._recent if c != cmd_id]
         self._recent = self._recent[:8]
         self._render_recent_box()
+
+    def set_preview_visible(self, visible: bool):
+        self.preview_row_widget.setVisible(bool(visible))
 
     def set_busy(self, busy: bool):
         self.run_btn.setEnabled(not busy)

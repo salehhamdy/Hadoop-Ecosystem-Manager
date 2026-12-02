@@ -17,11 +17,12 @@ Welcome to the **Hadoop Ecosystem Manager** (`hdfs_client`) user manual. This gu
 5. [Ecosystem Tool & Command Panel](#5-ecosystem-tool--command-panel)
 6. [Dynamic Tool Manager](#6-dynamic-tool-manager)
 7. [Bottom Tabs (Output, Table, Transfers, Terminal, Log)](#7-bottom-tabs-output-table-transfers-terminal-log)
-8. [Dashboard Tab](#8-dashboard-tab)
+8. [Dashboard Tabs (Dashboard Conc & Full Dash)](#8-dashboard-tabs-dashboard-conc--full-dash)
 9. [Docker Tab](#9-docker-tab)
 10. [MemoDirectory Tab](#10-memodirectory-tab)
-11. [Keyboard Shortcuts](#11-keyboard-shortcuts)
-12. [Troubleshooting](#12-troubleshooting)
+11. [Settings Tab](#11-settings-tab)
+12. [Keyboard Shortcuts](#12-keyboard-shortcuts)
+13. [Troubleshooting](#13-troubleshooting)
 
 ---
 
@@ -49,7 +50,7 @@ python -m hdfs_client
 
 ## 2. Connection Bar & Profiles
 
-The top bar stays visible across all top-level tabs (**Workspace**, **Dashboard**, **MemoDirectory**):
+The top bar stays visible across all six top-level tabs (**Workspace**, **Dashboard Conc**, **Full Dash**, **Docker**, **MemoDirectory**, **Settings**):
 
 - **Profile**: Selects a connection profile from `~/.hdfs_client/profiles.json`. If no file exists, a default `local-docker` profile is provided:
   - `host`: `localhost`
@@ -164,7 +165,7 @@ When you change **Tool** in the Command Panel away from `HDFS`, the middle pane 
 
 ---
 
-## 8. Dashboard Tab
+## 8. Dashboard Tabs (Dashboard Conc & Full Dash)
 
 Switch to the **Dashboard** tab for a full-page overview of your cluster:
 
@@ -184,8 +185,8 @@ Switch to the **Dashboard** tab for a full-page overview of your cluster:
 
 Switch to the **Docker** tab to manage and launch Docker containers directly from inside the app without leaving the workbench:
 
-- **Grouped container tree**: Automatically groups containers by Docker Compose stack (e.g., `bigdata-lab`, `german_articles`) with collapsible child rows, alongside standalone containers (`neo4j`), mirroring Docker Desktop.
-- **Inline row actions**: Every Compose stack and container row includes direct **▶ Start**, **■ Stop**, **↻ Restart**, and **Logs** buttons right in the `Actions` column — no row selection required.
+- **Grouped container tree & `Detected` badges**: Automatically groups containers by Docker Compose stack (e.g., `bigdata-lab`, `german_articles`) with collapsible child rows alongside standalone containers (`neo4j`), and marks every auto-configured container in the **`Detected`** column (`✓ HDFS (:9870)`, `✓ DataNode`, `✓ Spark (:8080)`, etc.).
+- **Inline row actions & parallel stack logs**: Every Compose stack and container row includes direct **▶ Start**, **■ Stop**, **↻ Restart**, and **Logs** buttons right in the `Actions` column — no row selection required. Stack-level **Logs** fetches container logs concurrently in parallel.
 - **Filter**: Search by stack name, container name, image, status, or port (matching stacks auto-expand), and filter by state (`All states`, `Running`, `Stopped`).
 - **Multi-select & bulk controls**: Select one or more stacks/containers and click **Start selected**, **Stop selected**, **Restart**, or **Logs**, or use **Start all stopped** / **Stop all running**. Double-click a stopped container to start it, or a running container to view its logs inline.
 - **Docker Compose**: Pick any `docker-compose.yml` via **Browse…** (remembered across sessions) and run **Compose Up (`-d`)** or **Compose Down** with inline output.
@@ -207,7 +208,20 @@ Switch to the **Docker** tab to manage and launch Docker containers directly fro
 
 ---
 
-## 11. Keyboard Shortcuts
+## 11. Settings Tab
+
+The **Settings** tab uses a two-column layout with a sticky left navigation bar and auto-saving controls:
+
+- **User**: Set your **Display name** (updates the initials avatar and status bar), **HDFS user** (shows an amber warning when running as `root`), **Start folder in HDFS** (automatically opened after connecting), or click **Clear history** to clear recent commands.
+- **Connection**: Switch, create (**+ New**), or **Delete** connection profiles (`~/.hdfs_client/profiles.json`), edit Host / WebHDFS / HttpFS ports and NameNode container, pick **Transport** (`auto` / `httpfs` / `webhdfs`), toggle **Docker integration** and **Auto-detect & configure Docker containers**, choose the **Connection heartbeat** (`Off` / `5s` / `10s` / `30s`), run **Auto-Detect Docker**, inspect the **Auto-detected containers** table, and run **Test connection**.
+- **Appearance**: Adjust **Density** (`Comfortable` / `Compact`), **Text size** (`Small` / `Medium` / `Large`), and **Show hidden files in the Host pane**.
+- **Commands and safety**: Toggle destructive confirmations, live CLI preview visibility, and root user status warnings, and add or remove (`×`) **Protected paths** (`/` is always protected).
+- **Dashboard & paths**: Configure **Auto-refresh** (`Auto: Off` / `5s` / `15s` / `30s`), **Startup tab**, default `docker-compose.yml` path, and open **MemoDirectory** or **Log** folders.
+- **Notifications & Keyboard shortcuts**: Toggle command, transfer, and disconnect alert banners, view all shortcuts, or click **Reset to defaults**.
+
+---
+
+## 12. Keyboard Shortcuts
 
 | Shortcut | Action |
 |---|---|
@@ -223,9 +237,9 @@ Switch to the **Docker** tab to manage and launch Docker containers directly fro
 
 ---
 
-## 12. Troubleshooting
+## 13. Troubleshooting
 
-- **NameNode Safe Mode banner appears**: Writes are blocked until HDFS leaves safe mode. Run `safemode` diagnostics or wait for DataNodes to register (`hdfs dfsadmin -safemode get`).
+- **NameNode Safe Mode banner appears**: Writes are blocked until HDFS leaves safe mode. Click **`×`** to dismiss the banner, or wait for DataNodes to register — the banner clears automatically once NameNode reports healthy.
 - **Uploads/downloads fail with DataNode hostname errors in Docker**: Ensure HttpFS is running on port `14000` (with `transport: "auto"` or `"httpfs"`), or configure `host_map` in `~/.hdfs_client/profiles.json` to map internal DataNode `host:port` pairs to `localhost:<published_port>`.
 - **Spark / Kafka / Airflow commands report container not running**: Start the corresponding container from the **Dashboard** tile right-click menu or **Other / Custom** Docker manager, or click **Copy CLI** to execute the command on a remote cluster.
 - **Parquet preview unavailable**: Install `pyarrow` (`pip install pyarrow`) and reopen the preview.
