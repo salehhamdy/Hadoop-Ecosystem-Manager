@@ -4,7 +4,7 @@ import posixpath
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut, QTextCursor, QTextOption
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-                               QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 from ..commands import Command, format_command_reference, validate_params
@@ -296,6 +296,8 @@ class CommandPanel(QWidget):
     guide_requested = Signal(str)
     example_copied = Signal(str)
     tool_changed = Signal(str)
+    send_to_terminal_requested = Signal(str)
+    saved_commands_changed = Signal(list)
 
     def __init__(self, get_hdfs_path=None, get_local_path=None, fs_provider=None, known_hdfs_paths=None):
         super().__init__()
@@ -306,6 +308,8 @@ class CommandPanel(QWidget):
         self._fields: dict[str, tuple] = {}
         self._dirty: set[str] = set()
         self._recent: list[str] = []
+        self._saved: list[dict] = []
+        self._active_saved_name: str = ""
         self._cmd: Command = ALL_COMMANDS[0]
 
         lay = QVBoxLayout(self)
@@ -331,6 +335,26 @@ class CommandPanel(QWidget):
         tool_row.addWidget(self.tool_box, 2)
         tool_row.addWidget(self.recent_box, 1)
         lay.addLayout(tool_row)
+
+        saved_row = QHBoxLayout()
+        saved_row.setContentsMargins(0, 0, 0, 0)
+        saved_row.setSpacing(4)
+        self.saved_box = QComboBox()
+        self.saved_box.setAccessibleName("Saved custom commands")
+        self.saved_box.addItem("Saved…", "")
+        self.saved_box.currentIndexChanged.connect(self._on_saved_picked)
+        self.save_cmd_btn = QPushButton("★ Save")
+        self.save_cmd_btn.setToolTip("Save current customized command & criteria as a reusable favorite")
+        self.save_cmd_btn.clicked.connect(lambda: self.save_current_command())
+        self.del_saved_btn = QPushButton("✕")
+        self.del_saved_btn.setMaximumWidth(28)
+        self.del_saved_btn.setEnabled(False)
+        self.del_saved_btn.setToolTip("Delete a saved favorite command")
+        self.del_saved_btn.clicked.connect(lambda: self.delete_saved_command())
+        saved_row.addWidget(self.saved_box, 1)
+        saved_row.addWidget(self.save_cmd_btn)
+        saved_row.addWidget(self.del_saved_btn)
+        lay.addLayout(saved_row)
 
         self.cmd_filter = QLineEdit()
         self.cmd_filter.setPlaceholderText("Filter commands…")
@@ -383,8 +407,17 @@ class CommandPanel(QWidget):
         self.copy_btn = QPushButton("Copy CLI")
         self.copy_btn.setToolTip("Copy full CLI command (including custom criteria or edits) to clipboard")
         self.copy_btn.clicked.connect(self._copy_cli)
+        self.send_terminal_btn = QPushButton("→ Terminal")
+        self.send_terminal_btn.setToolTip("Send & run this exact CLI command directly in the embedded Terminal")
+        self.send_terminal_btn.clicked.connect(self._send_to_terminal)
+        cli_btns = QVBoxLayout()
+        cli_btns.setContentsMargins(0, 0, 0, 0)
+        cli_btns.setSpacing(4)
+        cli_btns.addWidget(self.copy_btn)
+        cli_btns.addWidget(self.send_terminal_btn)
+        cli_btns.addStretch()
         cli_row.addWidget(self.cli_preview, 1)
-        cli_row.addWidget(self.copy_btn, 0, Qt.AlignTop)
+        cli_row.addLayout(cli_btns)
         lay.addWidget(self.preview_row_widget)
 
         self.guide_view = QPlainTextEdit()
@@ -431,6 +464,110 @@ class CommandPanel(QWidget):
             c = ALL_BY_ID[cid]
             self.recent_box.addItem(f"[{c.tool}] {c.id}", cid)
         self.recent_box.blockSignals(False)
+
+    def _render_saved_box(self):
+        self.saved_box.blockSignals(True)
+        self.saved_box.clear()
+        self.saved_box.addItem(f"Saved… ({len(self._saved)})" if self._saved else "Saved…", "")
+        for item in self._saved:
+            name = item.get("name", "")
+            tool = item.get("tool", "")
+            self.saved_box.addItem(f"★ [{tool}] {name}" if tool else f"★ {name}", name)
+        self.saved_box.blockSignals(False)
+        self.del_saved_btn.setEnabled(bool(self._saved))
+
+    def _on_saved_picked(self):
+        name = self.saved_box.currentData()
+        if name:
+            self.apply_saved_command(name)
+            self.saved_box.blockSignals(True)
+            self.saved_box.setCurrentIndex(0)
+            self.saved_box.blockSignals(False)
+
+    def saved_commands(self) -> list[dict]:
+        return [dict(item) for item in self._saved]
+
+    def set_saved_commands(self, items: list[dict]):
+        cleaned = []
+        for it in items or []:
+            if isinstance(it, dict) and str(it.get("name") or "").strip():
+                cleaned.append({
+                    "name": str(it["name"]).strip(),
+                    "tool": str(it.get("tool") or ""),
+                    "cmd_id": str(it.get("cmd_id") or ""),
+                    "params": dict(it.get("params") or {}),
+                    "criteria": str(it.get("criteria") or ""),
+                    "cli": str(it.get("cli") or ""),
+                })
+        self._saved = cleaned[:50]
+        self._render_saved_box()
+
+    def save_current_command(self, name: str | None = None) -> dict | None:
+        if name is None:
+            default_lbl = f"{self._cmd.tool}: {self._cmd.id}"
+            chosen, ok = QInputDialog.getText(self, "Save Favorite Command", "Favorite name:", text=default_lbl)
+            if not ok or not chosen.strip():
+                return None
+            name = chosen.strip()
+        else:
+            name = str(name).strip()
+            if not name:
+                return None
+        entry = {
+            "name": name,
+            "tool": self.current_tool(),
+            "cmd_id": self._cmd.id,
+            "params": self.current_values(),
+            "criteria": self.custom_criteria_edit.text().strip(),
+            "cli": self.cli_preview.text(),
+        }
+        self._saved = [it for it in self._saved if it["name"].lower() != name.lower()]
+        self._saved.insert(0, entry)
+        self._saved = self._saved[:50]
+        self._active_saved_name = name
+        self._render_saved_box()
+        self.saved_commands_changed.emit(self.saved_commands())
+        return entry
+
+    def apply_saved_command(self, name: str) -> bool:
+        target = next((it for it in self._saved if it["name"].lower() == str(name).strip().lower()), None)
+        if not target:
+            return False
+        cid = target.get("cmd_id") or ""
+        if cid in ALL_BY_ID:
+            self.select_command(cid, target.get("params") or {})
+        elif target.get("tool"):
+            self.select_tool(target["tool"])
+        self.custom_criteria_edit.blockSignals(True)
+        self.custom_criteria_edit.setText(target.get("criteria") or "")
+        self.custom_criteria_edit.blockSignals(False)
+        self._update_preview()
+        saved_cli = (target.get("cli") or "").strip()
+        if saved_cli and saved_cli != self.cli_preview.text():
+            self.cli_preview.setText(saved_cli)
+            self.cli_preview.setCursorPosition(0)
+        self._active_saved_name = target["name"]
+        return True
+
+    def delete_saved_command(self, name: str | None = None) -> bool:
+        if not self._saved:
+            return False
+        if name is None:
+            names = [it["name"] for it in self._saved]
+            cur_idx = names.index(self._active_saved_name) if self._active_saved_name in names else 0
+            chosen, ok = QInputDialog.getItem(self, "Delete Saved Command", "Remove favorite:", names, cur_idx, False)
+            if not ok or not chosen:
+                return False
+            name = chosen
+        before = len(self._saved)
+        self._saved = [it for it in self._saved if it["name"].lower() != str(name).strip().lower()]
+        if len(self._saved) == before:
+            return False
+        if self._active_saved_name.lower() == str(name).strip().lower():
+            self._active_saved_name = ""
+        self._render_saved_box()
+        self.saved_commands_changed.emit(self.saved_commands())
+        return True
 
     def recent_commands(self) -> list[str]:
         return list(self._recent)
@@ -651,6 +788,12 @@ class CommandPanel(QWidget):
 
     def _copy_cli(self):
         QApplication.clipboard().setText(self.cli_preview.text())
+
+    def _send_to_terminal(self):
+        cli = self.cli_preview.text()
+        if cli:
+            self.record_recent(self._cmd.id)
+            self.send_to_terminal_requested.emit(cli)
 
     def _submit(self):
         vals = self.current_values()

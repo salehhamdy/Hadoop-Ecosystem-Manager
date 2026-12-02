@@ -1,169 +1,264 @@
-<p align="center">
-  <img src="assets/logo.svg" alt="Hadoop Ecosystem Manager logo" width="96">
-</p>
+# HDFS Client
 
-<h1 align="center">Hadoop Ecosystem Manager</h1>
-<p align="center"><strong>A desktop workbench for HDFS and the Hadoop ecosystem.</strong><br>
-Browse HDFS, preview files and folders, run 107 commands from smart forms, monitor your cluster from one dashboard, and keep a persistent memory timeline.</p>
+**A PySide6 (Qt 6) desktop explorer, command launcher, and cluster control panel for the entire Hadoop & Big Data ecosystem.**
+
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+![GUI](https://img.shields.io/badge/GUI-PySide6%20(Qt6)-41CD52?logo=qt&logoColor=white)
+![License](https://img.shields.io/badge/License-MIT-blue)
+![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
+![Tests](https://img.shields.io/badge/Tests-141%20passing%20%7C%2088.1%25%20cov-brightgreen)
 
 ---
 
-## What it is
+## Screenshot / Demo
 
-**Hadoop Ecosystem Manager** (`hdfs_client`) is a PySide6 desktop application that makes HDFS and Hadoop easier to operate. Instead of memorizing CLI flags, pick a tool and task, fill in a form, inspect the live CLI preview, and run it safely off the UI thread. Built for clusters running in Docker as well as remote WebHDFS/HttpFS clusters.
+> *![HDFS Client Main Window](assets/screenshot-placeholder.png)*
+>
+> **Workspace Overview:** Dark-themed PySide6 desktop interface featuring the **Connection / Profile Bar** at the top (profile selector, user, Connect/Disconnect, Test connection, Ctrl+K Command Palette, Ctrl+T Terminal, live cluster health chip), a **Dual-Pane File Explorer** (Host local filesystem on the left, remote HDFS tree or live Tool Manager in the center), the **Ecosystem Tool & Command Panel** on the right (19 tools, dynamic parameter forms, Custom criteria, wrapping editable CLI Preview with `Copy CLI` & `→ Terminal`, persistent `Saved…` favorites, and 5-part inline command guide), and a 5-tab bottom dock (**Output**, **Table**, **Transfers**, **Terminal**, **Log**).
 
-## Supported tools
-
-HDFS · YARN · MapReduce · Hive · Spark (`spark-shell`, `spark-submit`, PySpark, Spark SQL) · HBase · Kafka · ZooKeeper · Sqoop · Flume · Oozie · Pig · Impala · Presto / Trino · Airflow · Ambari / Cloudera Manager · Other / Custom
+---
 
 ## Features
 
-- **Dual-pane explorer**: Host and HDFS trees side by side with drag-and-drop uploads/downloads, inline filtering, column sorting, and interactive 3×3 UNIX permission editing.
-- **Smart transport, zero-config Docker discovery & disconnect detection**: Automatically discovers local Docker containers (HDFS NameNode, HttpFS, DataNodes + `host_map`, Spark, Kafka, Kafka UI, Airflow, Jupyter, YARN, Hive, HBase, ZooKeeper, Trino) even when stopped, prefers **HttpFS** (`:14000`) with **WebHDFS** (`:9870`) fallback, runs 6-step **Test connection** diagnostics, and monitors connection health with a dismissible (`×`) alert banner.
-- **107 commands across 17 tools**: Dynamic parameter forms with **Use selection**, live **CLI preview**, **Copy CLI**, `Ctrl+K` **Command Palette**, persistent **Recent…** history, 5-part command guides, and `SAFE` / `CAUTION` / `DESTRUCTIVE` risk badges with customizable protected-path confirmations.
-- **40 HDFS operations**: Includes streaming `put`, `get`, `cp`, `merge`, `getmerge`, `move_from_local`, `move_to_local`, `ls`, `stat`, `du`, `df`, `count`, `head`, `tail`, `cat`, `text`, `find`, `checksum`, `blocks`, `chmod`, `chown`, `setrep`, `getfacl`, `setfacl`, `fsck`, `safemode`, `snapshot`, `quota`, `balancer`, `expunge`, and `cluster_report`.
-- **Dynamic Tool Manager**: Swaps the middle pane beside Host when switching tools to inspect live **Spark Standalone** apps/workers, **Kafka** topics/groups, **Airflow** health/DAGs, and **Docker** containers (`Start`, `Stop`, `Restart`, `View logs`).
-- **Rich File & Folder Preview (`Space`)**: Preview Host and HDFS folders, `.pdf`, `.xlsx` (multi-sheet), `.docx`, `.csv`/`.tsv`, `.parquet`, `.md` (rendered + raw), `.zip`/`.jar`/`.tar`/`.gz`, images (zoom), and text/binary (UTF-8, UTF-16, Windows-1256 Arabic, Hex, `Ctrl+F` search, **Open externally**).
-- **Two Ecosystem Dashboards (`Dashboard Conc` & `Full Dash`)**: Choose between the concise 5-service dashboard (with collapsible extra tools) or **Full Dash** displaying all **16 ecosystem services + Jupyter + Custom** in one unified grid, 4 key metric cards, running applications & active transfers, Airflow pipelines, recent commands/alerts, and `Auto: Off / 5s / 15s / 30s` refresh.
-- **Docker Desktop-style Docker tab**: Groups containers by Docker Compose stack with collapsible child rows, badges auto-detected containers in the **`Detected`** column, provides per-row inline **▶ Start / ■ Stop / ↻ / Logs** actions (with parallel multi-container stack log fetching), **Start all stopped** / **Stop all running**, **Auto-Configure**, **Launch Docker Desktop**, and **Compose Up (`-d`) / Down**.
-- **MemoDirectory tab**: Persistent, day-grouped chronological memory saved as UTF-8 **NDJSON** in `memo/YYYY-MM-DD.ndjson`, automatically recording actions, commands, files, transfers, connections, and tasks with manual note/decision capture, search/type/date-range filters, and `.ndjson` / `.md` / `.json` / `.csv` export.
-- **Settings tab**: Sticky-sidebar settings screen (`User`, `Connection`, `Appearance`, `Commands and safety`, `Dashboard & paths`, `Notifications`, `Keyboard shortcuts`) with auto-saving pill switches, segmented selectors, `+ New` / `Delete` profile management, live **Auto-detected containers** table, density & text-size scaling, start folder in HDFS, and editable protected paths.
-- **Bottom workbench tabs**: **Output**, sortable **Table** (CSV export), **Transfers** queue (progress, speed, cancel), embedded **Terminal (`Ctrl+T`)**, and rotating **Log** (`~/.hdfs_client/logs/hdfs_client.log`).
+- **Dual-Pane File Explorer (Host ↔ HDFS):** Browse local and remote HDFS directories side-by-side over **HttpFS** (`:14000`) or **WebHDFS** (`:9870` / `:50070`) with automatic DataNode redirect rewriting, live filters, drag-and-drop upload/download, and inline **File Preview** (Text, CSV/TSV, JSON, Parquet, Gzip/Zip/Tar, Images, PDF, DOCX, Hex).
+- **19-Tool Ecosystem Command Launcher:** Dynamic parameter forms, interactive 3×3 UNIX permission grid, live HDFS `Browse…` picker, `Custom criteria` extra flags, wrapping editable **CLI Preview**, one-click **Copy CLI** and **→ Terminal**, persistent **Saved…** command favorites, risk badges (`SAFE` / `CAUTION` / `DESTRUCTIVE`), and 5-part inline guides.
+- **Tool-Aware Embedded Terminal:** Prompt (`hdfs>`, `spark>`, `kafka>`, `hive>`, `es>`, `logstash>`, etc.), container target, and `Tab` completions adapt automatically to the active tool, with native `curl` passthrough and friendly missing-container hints.
+- **Zero-Config Docker Auto-Discovery:** Automatically detects running and stopped NameNode, HttpFS, DataNodes, Spark, Kafka, Airflow, Jupyter, Elasticsearch, Logstash, and other ecosystem containers and maps their ports into your profile.
+- **Dual Dashboards & Docker Stack Manager:**
+  - **Dashboard Conc:** Primary lab services, storage metrics, active transfers, and recent activity feed.
+  - **Full Dash:** 20-tile ecosystem monitor with auto-refresh (`Off`, `5s`, `15s`, `30s`) and right-click container/Web UI actions.
+  - **Docker Tab:** Docker Desktop-style Compose stack grouping with inline `▶ Start`, `■ Stop`, `↻ Restart`, parallel `Logs`, and a **Detected** role column.
+- **Observability & Safety:** Persistent **MemoDirectory** timeline, filterable/exportable session **Log**, cancellable **Transfers** queue, 6-step **Test connection** diagnostics, and **Protected Paths** delete guards.
 
 ---
 
-## Quick start
+## Tech Stack
 
-Requirements: **Python 3.11+**, `PySide6`, `requests` (optional: `pyarrow` for Parquet preview, Docker for local container execution).
+| Component | Technology |
+| :--- | :--- |
+| **Desktop GUI** | PySide6 (Qt 6) |
+| **Language** | Python 3.10+ |
+| **HTTP / REST Client** | `requests` (HttpFS, WebHDFS, JMX, Spark, Airflow, Elasticsearch, Logstash APIs) |
+| **Hadoop Transport** | HttpFS REST API (`:14000`, primary) with automatic WebHDFS (`:9870`/`50070`) fallback |
+| **Container Runtime** | Docker CLI (`docker ps`, `docker inspect`, `docker exec`, `docker compose`) |
+| **Testing & Coverage** | `pytest`, `pytest-qt`, `pytest-cov` (131 offline + 10 live Docker tests) |
+
+---
+
+## Prerequisites
+
+- **Python 3.10+**
+- **Docker Desktop** or **Docker Engine** (for local Dockerized clusters; optional for remote clusters)
+- A **Hadoop 2.x or 3.x** cluster with **HttpFS** enabled on port `14000` (recommended) or **WebHDFS** enabled on port `9870` (Hadoop 3) / `50070` (Hadoop 2)
+
+---
+
+## Installation
 
 ```bash
 git clone https://github.com/salehhamdy/Hadoop-Ecosystem-Manager.git
 cd Hadoop-Ecosystem-Manager
-pip install -r requirements.txt
-# Or install as a package (adds the `hdfs-client` launcher; include `[parquet]` for Parquet preview):
-# pip install -e ".[parquet]"
 
+python -m venv .venv
+# Windows (PowerShell): .\.venv\Scripts\Activate.ps1
+# macOS / Linux:        source .venv/bin/activate
+
+pip install -r requirements.txt
+```
+
+---
+
+## Hadoop Docker Setup
+
+1. **Pull and start your Hadoop container** (or run `docker compose up -d` for your lab stack):
+   ```bash
+   docker pull apache/hadoop:3
+   docker run -d --name namenode \
+     -p 9870:9870 -p 14000:14000 -p 9864:9864 \
+     apache/hadoop:3
+   ```
+2. **Start HttpFS** inside the container (if not started automatically by your Compose file):
+   ```bash
+   docker exec -it namenode hdfs --daemon start httpfs
+   # Hadoop 2.x images: docker exec -it namenode httpfs.sh start
+   ```
+3. **Verify HttpFS connectivity:**
+   ```bash
+   curl "http://localhost:14000/webhdfs/v1/?op=LISTSTATUS&user.name=root"
+   ```
+   A JSON payload with `"FileStatuses"` confirms the endpoint is ready.
+
+---
+
+## Running the App
+
+```bash
 python -m hdfs_client
 ```
 
-Choose the `local-docker` profile (or configure `~/.hdfs_client/profiles.json`) and click **Connect**.
-
-## User guide
-
-See the full **[User Manual](USER_MANUAL.md)** for step-by-step documentation of every tab, tool manager, preview format, and troubleshooting tip.
-
-**Quick workflow**
-
-1. **Connect**: Pick a profile and user in the top bar and click **Connect** (or **Test connection** to diagnose Docker, NameNode, ports, Safe Mode, and HttpFS/WebHDFS).
-2. **Move & preview files**: Select files in Host and click **Upload →** (or drag and drop), select in HDFS and click **← Download**, or press `Space` to preview any file or folder.
-3. **Run commands**: Choose a tool and command on the right, fill in parameters, check the risk badge and live CLI preview, and press **Run command (`Ctrl+Enter`)** or **Copy CLI**.
-4. **Monitor & recall**: Switch to **Dashboard** for live cluster health and metrics, or **MemoDirectory** to search your chronological history.
-
-**Shortcuts**
-
-| Shortcut | Action |
-|---|---|
-| `Ctrl+K` | Command palette |
-| `Ctrl+T` | Embedded terminal |
-| `Ctrl+Enter` | Run command |
-| `Ctrl+L` | Focus Host / HDFS path bar |
-| `Space` | Preview selected file or folder |
-| `F5` | Refresh HDFS tree |
-| `F2` | Rename selected item |
-| `Del` | Delete selected item |
+On startup, HDFS Client checks your local Docker environment (`Auto-Detect Docker`), maps discovered containers/ports onto `local-docker`, and opens ready to **Connect**.
 
 ---
 
-## Architecture
+## Usage Overview
 
 ```text
-GUI (Workspace | Dashboard Conc | Full Dash | Docker | MemoDirectory | Settings)
-  → Background Workers (QThreadPool)
-  → Auto-Discovery / Command Registry / Ecosystem Catalog / Console Router
-  → Core FileSystem & Service Probes
-  → Transport (HttpFS → WebHDFS + host_map → Docker exec)
-  → Cluster
++---------------------------------------------------------------------------------------------------+
+| Profile [local-docker v]  User [root]  [Connect] [Disconnect] [Test] [Ctrl+K] [Ctrl+T] ● Status   |
++---------------------------------------------------------------------------------------------------+
+| [Workspace]  [Dashboard Conc]  [Full Dash]  [Docker]  [MemoDirectory]  [Settings]                 |
++-------------------------------+------+------------------------------+-----------------------------+
+| Host (Local Filesystem)       |  Up  | HDFS Filesystem              | Ecosystem Tool & Command    |
+| Path [C:\Users\...] [Up][Home]|  ->  | Path [/]  [Preview][Refresh] | Tool [HDFS v]  [Recent...v] |
+| Filter...        [ ] hidden   |  <-  | Filter... [New][Ren][Del]    | [Saved...v] [★ Save] [✕]    |
+|  > data/                      | Down |  > /user                     | Command [ls v]              |
+|    sample.csv                 |      |  > /data                     | Path [/] [Browse..] [Use]   |
+|                               |      |    events.parquet            | Custom criteria [         ] |
+|                               |      |                              | [CLI Preview...] [Copy CLI] |
+|                               |      |                              |                  [→ Term  ] |
+|                               |      |                              | [5-part Command Guide]      |
+|                               |      |                              | [Explain][Example] [  Run ] |
++-------------------------------+------+------------------------------+-----------------------------+
+| [Output] [Table] [Transfers] [Terminal] [Log]                                                     |
+| hdfs> ls /                                                                                [Run]   |
++---------------------------------------------------------------------------------------------------+
 ```
 
-- **Transport**: HttpFS first, then WebHDFS with DataNode redirect rewriting, plus `docker exec` for Spark/Kafka/Airflow/container controls.
-- **Command registry**: Single declarative definition per command (parameters, validation, risk level, execution, 5-part CLI guide) shared by the Command Panel, Palette, and Terminal.
-- **Off-UI workers**: Every network, file-transfer, preview, and cluster probe runs on worker thread pools so the UI stays responsive.
+- **Browse & Transfer:** Expand folders in **Host** and **HDFS**, drag-and-drop files across panes, press `Space` to preview files inline, or click **Upload →** / **← Download**.
+- **Launch Ecosystem Commands:** Pick any of the 19 tools, fill parameters (using **Browse…** for HDFS or local paths), add optional flags in **Custom criteria**, and click **Run command**, **→ Terminal**, or **★ Save**.
+- **Monitor & Control Containers:** Use **Dashboard Conc**, **Full Dash**, and **Docker** to check health, inspect logs, and start/stop Compose stacks.
 
-## Project structure
+See [USER_MANUAL.md](USER_MANUAL.md) for full step-by-step instructions and worked examples.
+
+---
+
+## Supported Hadoop Ecosystem Tools
+
+| Tool | Prompt | Command Categories |
+| :--- | :---: | :--- |
+| **HDFS** | `hdfs>` | Browse (`ls`, `stat`, `du`, `df`, `count`, `head`, `tail`, `text`, `find`, `checksum`, `test`), Transfer (`put`, `get`, `getmerge`, `merge`, `moveFromLocal`, `moveToLocal`, `cp`, `mv`, `append`), Manage (`mkdir`, `rmdir`, `touch`, `rm`, `concat`, `truncate`), Permissions (`chmod`, `chown`, `setrep`, `getfacl`, `setfacl`), Admin (`blocks`, `cluster_report`, `fsck`, `safemode`, `expunge`, `snapshot`, `quota`, `balancer`) |
+| **YARN** | `yarn>` | Applications (`list`, `status`, `kill`), Logs, NodeManagers, Queues |
+| **MapReduce** | `mapred>` | `hadoop jar` (separate `input_path` & `output_path` pickers), Job list/status/kill, History |
+| **Hive** | `hive>` | Beeline inline query, HQL file, Show databases/tables, Describe table |
+| **Spark** | `spark>` | `spark-submit`, `spark-sql`, `spark-shell`, PySpark, Version |
+| **HBase** | `hbase>` | Shell, Table DDL (list/create/describe/drop), Scan/Put/Get, `hbck` |
+| **Kafka** | `kafka>` | Topics (list/create/describe/delete), Console consumer, Consumer groups, Configs |
+| **ZooKeeper** | `zk>` | `zkCli.sh` node CRUD (`ls`, `get`, `stat`, `create`, `set`, `delete`), Health (`ruok`) |
+| **Sqoop** | `sqoop>` | RDBMS import, export, `list-tables`, `eval` |
+| **Flume** | `flume>` | Start agent with config, Avro client test |
+| **Oozie** | `oozie>` | Submit/run workflow, job info, kill, list jobs |
+| **Pig** | `pig>` | Run `.pig` script, inline `-e`, syntax check `-c` |
+| **Impala** | `impala>` | Inline SQL, `.sql` file, `REFRESH` / `INVALIDATE METADATA` |
+| **Presto / Trino** | `trino>` | Federated SQL query, `.sql` file, Distributed `EXPLAIN` |
+| **Airflow** | `airflow>` | List DAGs, trigger DAG, pause/unpause, tasks/runs list, `airflow info` |
+| **Ambari / Cloudera Manager** | `ambari>` | Server/agent control, Ambari REST service control, CM clusters API |
+| **Elasticsearch** | `es>` | Live `:9200` cluster health, list indices (`_cat/indices`), search, count, delete index |
+| **Logstash** | `logstash>` | Pipeline config test, run pipeline, live `:9600` node & pipeline stats, list plugins |
+| **Other / Custom** | `docker>` | Run any free-form shell command inside any running Docker container |
+
+---
+
+## Configuration & Profiles
+
+Connection profiles are stored as JSON in `~/.hdfs_client/profiles.json`:
+
+```json
+[
+  {
+    "name": "local-docker",
+    "host": "localhost",
+    "port": 9870,
+    "httpfs_port": 14000,
+    "user": "root",
+    "transport": "auto",
+    "docker": true,
+    "namenode_container": "namenode",
+    "host_map": {
+      "datanode:9864": "localhost:9864",
+      "datanode2:9864": "localhost:9865"
+    },
+    "services": {
+      "spark": { "container": "spark-master", "port": 8080, "state": "running" },
+      "elasticsearch": { "container": "elasticsearch", "port": 9200, "state": "running" }
+    }
+  }
+]
+```
+
+- **UI Preferences & Saved Commands:** Persisted via Qt `QSettings("hdfs_client", "desktop")`.
+- **Logs & MemoDirectory:** Stored under `~/.hdfs_client/logs/` and `~/.hdfs_client/memo/`.
+- **Auto-Detect Docker:** Click **Settings → Auto-Detect Docker** to populate container names, ports, and `host_map` automatically.
+
+---
+
+## Project Structure
 
 ```text
-Hadoop-Ecosystem-Manager/
-├── README.md
-├── USER_MANUAL.md
-├── LICENSE
-├── pyproject.toml
-├── requirements.txt
+hdfs_client/
 ├── assets/
-│   └── logo.svg
-└── hdfs_client/
-    ├── __init__.py
-    ├── __main__.py           # `python -m hdfs_client` entry point
-    ├── autodiscover.py       # Zero-config Docker container & port auto-discovery
-    ├── commands.py           # 40 HDFS commands & parameter validation
-    ├── console.py            # Terminal parser & ecosystem CLI router
-    ├── diagnostics.py        # 6-step Docker / NameNode / HttpFS checks
-    ├── ecosystem.py          # 17-tool / 107-command catalog & guides
-    ├── logger.py             # Rotating log with .log / .json / .csv export
-    ├── memo.py               # Persistent UTF-8 NDJSON MemoStore (memo/)
-    ├── profile.py            # Profile config & auto transport factory
-    ├── core/
-    │   ├── errors.py         # Typed HDFS & connection exceptions
-    │   ├── filesystem.py     # Streaming FileSystem ops (put/get/merge/...)
-    │   └── webhdfs.py        # WebHdfs & HttpFs transports
-    └── gui/
-        ├── branding.py       # Vector logo & Windows taskbar AppUserModelID
-        ├── command_panel.py  # Dynamic forms, PermWidget, Ctrl+K palette
-        ├── dashboard_tab.py  # Concise & Full Ecosystem Dashboard tabs
-        ├── docker_tab.py     # Grouped Compose stack & container manager tab
-        ├── main_window.py    # MainWindow (6 top-level tabs & async orchestration)
-        ├── memo_tab.py       # MemoDirectory day-grouped timeline UI
-        ├── preview.py        # Multi-format File & Folder Preview dialog
-        ├── settings_tab.py   # Sticky-nav Settings screen with live auto-save
-        ├── terminal_widget.py
-        ├── tool_workspace.py # Live cluster probes & dynamic per-tool manager
-        ├── widgets.py        # Stylesheet, ResultTable, TransfersPanel, trees
-        └── workers.py        # QRunnable background task wrapper
+│   └── logo.svg                 # Application icon & branding asset
+├── hdfs_client/
+│   ├── __main__.py              # `python -m hdfs_client` entry point
+│   ├── autodiscover.py          # Automatic Docker container & port discovery
+│   ├── commands.py              # Core HDFS Command/Param registry, validators & executors
+│   ├── console.py               # Tool-aware interactive terminal parser & container router
+│   ├── diagnostics.py           # 6-step 'Test connection' health checks
+│   ├── ecosystem.py             # 19-tool ecosystem command catalog (Docker + HTTP REST)
+│   ├── logger.py                # Rotating session logger with multi-format export
+│   ├── memo.py                  # Persistent day-grouped MemoDirectory JSONL store
+│   ├── profile.py               # Profile dataclass, JSON persistence & transport factory
+│   ├── core/
+│   │   ├── errors.py            # Typed HDFS/connection exception hierarchy with hints
+│   │   ├── filesystem.py        # High-level FileSystem API (ls, put, get, merge, chmod…)
+│   │   └── webhdfs.py           # HttpFs & WebHdfs REST adapters (retries, redirect rewrite)
+│   └── gui/
+│       ├── branding.py          # App icon & Windows AppUserModelID setup
+│       ├── command_panel.py     # Dynamic command forms, CLI preview, Saved favorites, Ctrl+K
+│       ├── dashboard_tab.py     # Dashboard Conc & 20-tile Full Dash views
+│       ├── docker_tab.py        # Docker Desktop-style Compose stack & container manager
+│       ├── main_window.py       # Top-level MainWindow shell, explorer & signal wiring
+│       ├── memo_tab.py          # MemoDirectory timeline UI
+│       ├── preview.py           # Multi-format inline file & folder preview dialog
+│       ├── settings_tab.py      # Profile editor, Auto-Detect Docker & live preferences
+│       ├── terminal_widget.py   # Embedded tool-aware terminal widget
+│       ├── tool_workspace.py    # Per-tool live managers & service probes
+│       ├── widgets.py           # Shared QSS theme, ResultTable, TransfersPanel, drag/drop trees
+│       └── workers.py           # QRunnable Task wrapper for non-blocking background execution
+├── tests/                       # 141 unit, GUI, probe, and live Docker integration tests
+├── ARCHITECTURE.md              # Detailed software architecture & extension guide
+├── USER_MANUAL.md               # Complete end-user manual
+├── pyproject.toml               # Project & pytest configuration
+└── requirements.txt             # Python dependencies
 ```
 
 ---
-
-## Color palette
-
-| | Token | Hex | Used for |
-|---|---|---|---|
-| ![](https://placehold.co/16x16/14161a/14161a.png) | background | `#14161a` | App & dashboard canvas |
-| ![](https://placehold.co/16x16/1d2026/1d2026.png) | surface | `#1d2026` | Cards, panes, tiles |
-| ![](https://placehold.co/16x16/2c313a/2c313a.png) | border | `#2c313a` | Borders, dividers, bar tracks |
-| ![](https://placehold.co/16x16/e8eaed/e8eaed.png) | text | `#e8eaed` | Primary text |
-| ![](https://placehold.co/16x16/9aa3af/9aa3af.png) | text-muted | `#9aa3af` | Secondary text, labels |
-| ![](https://placehold.co/16x16/4f8cff/4f8cff.png) | accent | `#4f8cff` | Highlights, progress bars |
-| ![](https://placehold.co/16x16/2563eb/2563eb.png) | primary | `#2563eb` | Primary buttons |
-| ![](https://placehold.co/16x16/34d399/34d399.png) | success | `#34d399` | Running, success |
-| ![](https://placehold.co/16x16/fbbf24/fbbf24.png) | warning | `#fbbf24` | Degraded, caution |
-| ![](https://placehold.co/16x16/f87171/f87171.png) | danger | `#f87171` | Errors, connection lost |
-
-Status is always paired with an explicit text label rather than color alone.
-
-## Logo
-
-Two stacks of blocks form an **H** — data blocks replicated across the cluster, with the highlighted middle row representing the client bridging them. Source: [`assets/logo.svg`](assets/logo.svg).
-
-## Roadmap
-
-1. Kerberos / SPNEGO authentication and TLS certificate configuration
-2. NameNode High Availability (active/standby failover)
-3. Saved multi-step workflow templates and favorites
-4. Optional light-mode UI theme toggle
 
 ## Contributing
 
-Issues and pull requests are welcome. Run the test suite with `pytest` before opening a pull request.
+Contributions are welcome! To add a new ecosystem tool or command:
+
+1. **Register the tool & commands** in `hdfs_client/ecosystem.py`:
+   - Add the tool name to `TOOLS` (before `"Other / Custom"`).
+   - Add `_cmd(...)` entries to `ECOSYSTEM_COMMANDS` with typed `Param` definitions, `to_cli`, `flags_help`, `example`, `gotchas`, and either `args_fn` (for `docker exec`) or `exec_fn` (for HTTP REST).
+2. **Wire Terminal & Auto-Discovery** (optional):
+   - Add a prompt entry in `TOOL_TERMINAL` and CLI mapping in `_DIRECT_CONTAINERS` inside `hdfs_client/console.py`.
+   - Add container detection rules in `hdfs_client/autodiscover.py` (`_SERVICE_RULES`) and `hdfs_client/profile.py` (`_CONTAINER_TO_SERVICE`).
+   - Add a live health probe in `hdfs_client/gui/tool_workspace.py` (`probe_generic_tool`) and a tile in `hdfs_client/gui/dashboard_tab.py` (`FULL_SERVICES`).
+3. **Add tests and run the suite:**
+   ```bash
+   pytest -q --ignore=tests/test_integration.py --ignore=tests/test_live_gui_e2e.py
+   ```
+   See [ARCHITECTURE.md](ARCHITECTURE.md) for schema details, threading rules, and extension points.
+
+---
 
 ## License
 
-This project is licensed under the **MIT License** — see [LICENSE](LICENSE) for details.
+This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
+
+---
+
+## Author
+
+**Saleh Hamdy** — [@salehhamdy](https://github.com/salehhamdy)  
+*Contributions and bug reports welcome via GitHub Issues and Pull Requests.*

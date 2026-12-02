@@ -22,6 +22,8 @@ _SERVICE_RULES: tuple[tuple[str, str, tuple[str, ...], tuple[str, ...], tuple[in
     ("impala", "Impala", ("impala",), (), (25000,), 25000),
     ("flume", "Flume", ("flume",), (), (), None),
     ("ambari", "Ambari / CM", ("ambari", "cloudera-manager"), (), (8080,), 8080),
+    ("elasticsearch", "Elasticsearch", ("elasticsearch", "elastic", "es01", "es-master"), ("kibana", "exporter", "beats"), (9200,), 9200),
+    ("logstash", "Logstash", ("logstash",), ("exporter",), (9600, 5044), 9600),
 )
 
 

@@ -58,6 +58,8 @@ FULL_SERVICES: tuple[tuple[str, str, str, int | None, str | None], ...] = (
     ("Presto / Trino", "Presto / Trino", "Presto / Trino", 8080, "trino"),
     ("Airflow", "Airflow", "Airflow", 8088, "airflow-webserver"),
     ("Ambari / Cloudera Manager", "Ambari / CM", "Ambari / Cloudera Manager", 8080, None),
+    ("Elasticsearch", "Elasticsearch", "Elasticsearch", 9200, "elasticsearch"),
+    ("Logstash", "Logstash", "Logstash", 9600, "logstash"),
     ("Jupyter", "Jupyter", "Other / Custom", 8888, "jupyter"),
 )
 
@@ -562,7 +564,8 @@ class DashboardTab(QWidget):
             jupyter = probe_generic_tool("Jupyter", p, dmap)
             others = {}
             for name in OTHER_TOOLS:
-                if name in ("YARN", "ZooKeeper", "Presto / Trino", "Hive", "HBase", "Oozie", "Impala", "Flume", "Ambari / Cloudera Manager"):
+                if name in ("YARN", "ZooKeeper", "Presto / Trino", "Hive", "HBase", "Oozie", "Impala", "Flume",
+                            "Ambari / Cloudera Manager", "Elasticsearch", "Logstash"):
                     others[name] = probe_generic_tool(name, p, dmap)
             return {
                 "hdfs": hdfs,
@@ -619,6 +622,7 @@ class DashboardTab(QWidget):
             "HDFS": "hdfs", "Spark": "spark", "Kafka": "kafka-ui", "Airflow": "airflow",
             "Jupyter": "jupyter", "YARN": "yarn", "Hive": "hive", "HBase": "hbase",
             "Presto / Trino": "trino", "Oozie": "oozie", "Impala": "impala",
+            "Elasticsearch": "elasticsearch", "Logstash": "logstash",
         }.get(tile.key)
         resolved_p = (prof.service_port(port_key, web_port) if (port_key and web_port and hasattr(prof, "service_port")) else web_port)
         m = QMenu(self)

@@ -351,6 +351,8 @@ class MainWindow(QMainWindow):
         self.cmd_panel.guide_requested.connect(self._show_guide)
         self.cmd_panel.example_copied.connect(lambda ex: self.log(f"Copied example: {ex}", "info"))
         self.cmd_panel.tool_changed.connect(self._on_tool_changed)
+        self.cmd_panel.send_to_terminal_requested.connect(self._send_cli_to_terminal)
+        self.cmd_panel.saved_commands_changed.connect(self._persist_saved_commands)
 
         self.tool_manager.select_command_requested.connect(self.cmd_panel.select_command)
         self.tool_manager.run_command_requested.connect(self._run_from_manager)
@@ -578,6 +580,13 @@ class MainWindow(QMainWindow):
             self.profile_box.setCurrentIndex(idx)
         if rc := s.value("recent_commands"):
             self.cmd_panel.set_recent_commands([rc] if isinstance(rc, str) else list(rc))
+        if saved_raw := s.value("saved_commands_json", "", type=str):
+            try:
+                loaded_saved = json.loads(saved_raw)
+                if isinstance(loaded_saved, list):
+                    self.cmd_panel.set_saved_commands(loaded_saved)
+            except ValueError:
+                pass
         last_dir = s.value("host_dir", "")
         if last_dir and os.path.isdir(last_dir):
             self._open_host_dir(last_dir)
@@ -630,6 +639,7 @@ class MainWindow(QMainWindow):
         s.setValue("profile", self.profile_box.currentText())
         s.setValue("host_dir", self.host_model.rootPath())
         s.setValue("recent_commands", self.cmd_panel.recent_commands())
+        s.setValue("saved_commands_json", json.dumps(self.cmd_panel.saved_commands()))
         s.setValue("docker_compose_file", self.docker_tab.compose_edit.text().strip())
         s.setValue("heartbeat_ms", self._heartbeat_ms)
         s.setValue("dashboard_auto_refresh", self.dashboard_tab.auto_refresh_box.currentIndex())
@@ -1848,6 +1858,19 @@ class MainWindow(QMainWindow):
                 self._record_memo("file", f"Preview Host failed: {target}", detail=str(e), outcome="error", tool="Host", target=target)
 
         self.run(work, ok, f"preview {os.path.basename(target) or target}", err=err)
+
+    def _persist_saved_commands(self, items: list[dict]):
+        if not self._use_settings:
+            return
+        s = QSettings("hdfs_client", "desktop")
+        s.setValue("saved_commands_json", json.dumps(items))
+
+    def _send_cli_to_terminal(self, cli: str):
+        cmd = (cli or "").strip()
+        if not cmd:
+            return
+        self.focus_terminal()
+        self.run_terminal(cmd)
 
     def run_terminal(self, line: str):
         self.terminal.append_command(line)

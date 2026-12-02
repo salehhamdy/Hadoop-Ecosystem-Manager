@@ -1,6 +1,10 @@
-"""Hadoop ecosystem command catalog across 17 tools with live Docker execution and 5-part CLI guides."""
+"""Hadoop ecosystem command catalog across 19 tools with live Docker/HTTP execution and 5-part CLI guides."""
+import json
 import shlex
 import subprocess
+from urllib.parse import quote as _urlquote
+
+import requests
 
 from .commands import COMMANDS, Command, Param, format_command_reference
 from .core.errors import HdfsError
@@ -22,6 +26,8 @@ TOOLS: tuple[str, ...] = (
     "Presto / Trino",
     "Airflow",
     "Ambari / Cloudera Manager",
+    "Elasticsearch",
+    "Logstash",
     "Other / Custom",
 )
 
@@ -52,10 +58,31 @@ def _exec_container(profile, container: str, args: list[str], tool_name: str, cl
     return out or "(done)"
 
 
+def _http_exec(url: str, method: str = "GET", tool_name: str = "Elasticsearch", cli_preview: str = "") -> str:
+    try:
+        r = requests.request(method, url, timeout=10)
+    except requests.RequestException as e:
+        raise HdfsError(
+            f"{tool_name} HTTP request failed: {e}",
+            f"Verify {tool_name} is running (check Docker tab or Settings → Auto-Detect Docker), or run:\n{cli_preview}",
+        ) from e
+    body = r.text.strip()
+    try:
+        body = json.dumps(r.json(), indent=2)
+    except ValueError:
+        pass
+    if r.status_code >= 400:
+        raise HdfsError(f"{tool_name} returned HTTP {r.status_code}: {body or r.reason}")
+    return body or f"HTTP {r.status_code} OK"
+
+
 def _cmd(id: str, tool: str, category: str, label: str, description: str, params: tuple[Param, ...],
          to_cli, flags_help: str, example: str, gotchas: str, risk: str = "safe",
-         container: str = "", args_fn=None) -> Command:
-    if args_fn is not None:
+         container: str = "", args_fn=None, exec_fn=None) -> Command:
+    if exec_fn is not None:
+        def _exec(fs, profile, p, cb=None):
+            return exec_fn(fs, profile, p, to_cli(p))
+    elif args_fn is not None:
         def _exec(fs, profile, p, cb=None):
             return _exec_container(profile, container, args_fn(p), tool, to_cli(p))
     else:
@@ -995,6 +1022,171 @@ ECOSYSTEM_COMMANDS: list[Command] = [
         "sudo systemctl status cloudera-scm-agent",
         "Check `/var/log/cloudera-scm-server/cloudera-scm-server.log` if the web UI port 7180 refuses connections.",
         risk="caution",
+    ),
+
+    # -- Elasticsearch (live HTTP REST on :9200) -----------------------------
+    _cmd(
+        "es_cluster_health", "Elasticsearch", "Cluster", "Cluster health",
+        "Check Elasticsearch cluster health status (green/yellow/red), nodes, and shard counts.",
+        (Param("url", "Elasticsearch URL", "text", default="http://localhost:9200"),),
+        lambda p: f"curl -s {_q(str(p.get('url') or 'http://localhost:9200').rstrip('/') + '/_cluster/health?pretty')}",
+        "`?level=indices` or `?level=shards` drills down into unassigned shards.",
+        "curl -s 'http://localhost:9200/_cluster/health?pretty'",
+        "Single-node dev clusters report `yellow` when replica shards are >= 1 — set `number_of_replicas: 0` for green.",
+        container="elasticsearch",
+        exec_fn=lambda _fs, _prof, p, cli: _http_exec(
+            str(p.get("url") or "http://localhost:9200").rstrip("/") + "/_cluster/health?pretty",
+            "GET", "Elasticsearch", cli,
+        ),
+    ),
+    _cmd(
+        "es_list_indices", "Elasticsearch", "Indices", "List indices",
+        "List all Elasticsearch indices with health, status, document counts, and store size.",
+        (
+            Param("url", "Elasticsearch URL", "text", default="http://localhost:9200"),
+            Param("pattern", "Index pattern (optional)", "text", default="", required=False),
+        ),
+        lambda p: (
+            f"curl -s {_q(str(p.get('url') or 'http://localhost:9200').rstrip('/') + '/_cat/indices' + ('/' + str(p['pattern']).strip() if str(p.get('pattern') or '').strip() else '') + '?v&s=index')}"
+        ),
+        "`?v` adds column headers; `s=store.size:desc` sorts by largest index first.",
+        "curl -s 'http://localhost:9200/_cat/indices?v&s=store.size:desc'",
+        "Hidden system indices starting with `.` (e.g. `.kibana`) are omitted unless `expand_wildcards=all` is passed.",
+        container="elasticsearch",
+        exec_fn=lambda _fs, _prof, p, cli: _http_exec(
+            str(p.get("url") or "http://localhost:9200").rstrip("/")
+            + "/_cat/indices"
+            + (f"/{_urlquote(str(p['pattern']).strip(), safe='*,_-')}" if str(p.get("pattern") or "").strip() else "")
+            + "?v&s=index",
+            "GET", "Elasticsearch", cli,
+        ),
+    ),
+    _cmd(
+        "es_search", "Elasticsearch", "Query", "Search documents",
+        "Run a quick Lucene query-string search against an Elasticsearch index.",
+        (
+            Param("url", "Elasticsearch URL", "text", default="http://localhost:9200"),
+            Param("index", "Index name or pattern", "text", default="_all"),
+            Param("query", "Query string (q=)", "text", default="*:*"),
+            Param("size", "Max hits", "int", default=10),
+        ),
+        lambda p: (
+            f"curl -s {_q(str(p.get('url') or 'http://localhost:9200').rstrip('/') + '/' + str(p.get('index') or '_all').strip() + '/_search?q=' + _urlquote(str(p.get('query') or '*:*'), safe=':*') + '&size=' + str(int(p.get('size') or 10)) + '&pretty')}"
+        ),
+        "`q=field:value` uses Lucene syntax; `size=N` limits returned hits; `sort=field:desc` orders results.",
+        "curl -s 'http://localhost:9200/logs-*/_search?q=level:ERROR&size=20&pretty'",
+        "Default `index.max_result_window` is 10,000; use `search_after` or PIT for deep pagination.",
+        container="elasticsearch",
+        exec_fn=lambda _fs, _prof, p, cli: _http_exec(
+            str(p.get("url") or "http://localhost:9200").rstrip("/")
+            + f"/{_urlquote(str(p.get('index') or '_all').strip(), safe='*,_-')}/_search"
+            + f"?q={_urlquote(str(p.get('query') or '*:*'), safe=':*')}&size={int(p.get('size') or 10)}&pretty",
+            "GET", "Elasticsearch", cli,
+        ),
+    ),
+    _cmd(
+        "es_count", "Elasticsearch", "Query", "Count documents",
+        "Return the exact document count for an Elasticsearch index (optionally filtered by query).",
+        (
+            Param("url", "Elasticsearch URL", "text", default="http://localhost:9200"),
+            Param("index", "Index name or pattern", "text", default="_all"),
+            Param("query", "Optional query (q=)", "text", default="", required=False),
+        ),
+        lambda p: (
+            f"curl -s {_q(str(p.get('url') or 'http://localhost:9200').rstrip('/') + '/' + str(p.get('index') or '_all').strip() + '/_count?pretty' + ('&q=' + _urlquote(str(p['query']).strip(), safe=':*') if str(p.get('query') or '').strip() else ''))}"
+        ),
+        "Fast metadata/filter count without fetching `_source` payloads.",
+        "curl -s 'http://localhost:9200/events/_count?pretty&q=status:500'",
+        "Reflects refreshed segments; call `/<index>/_refresh` right after bulk writes if you need immediate visibility.",
+        container="elasticsearch",
+        exec_fn=lambda _fs, _prof, p, cli: _http_exec(
+            str(p.get("url") or "http://localhost:9200").rstrip("/")
+            + f"/{_urlquote(str(p.get('index') or '_all').strip(), safe='*,_-')}/_count?pretty"
+            + (f"&q={_urlquote(str(p['query']).strip(), safe=':*')}" if str(p.get("query") or "").strip() else ""),
+            "GET", "Elasticsearch", cli,
+        ),
+    ),
+    _cmd(
+        "es_delete_index", "Elasticsearch", "Indices", "Delete index",
+        "Permanently delete an Elasticsearch index and all of its documents.",
+        (
+            Param("url", "Elasticsearch URL", "text", default="http://localhost:9200"),
+            Param("index", "Index name", "text", default="test-index"),
+        ),
+        lambda p: f"curl -s -X DELETE {_q(str(p.get('url') or 'http://localhost:9200').rstrip('/') + '/' + str(p.get('index') or '').strip() + '?pretty')}",
+        "`-X DELETE /<index>` drops the index immediately.",
+        "curl -s -X DELETE 'http://localhost:9200/logs-2026-01?pretty'",
+        "Irreversible unless a snapshot repository is configured; avoid wildcards like `_all` or `*`.",
+        risk="destructive", container="elasticsearch",
+        exec_fn=lambda _fs, _prof, p, cli: _http_exec(
+            str(p.get("url") or "http://localhost:9200").rstrip("/")
+            + f"/{_urlquote(str(p.get('index') or '').strip(), safe='_-')}",
+            "DELETE", "Elasticsearch", cli,
+        ),
+    ),
+
+    # -- Logstash (container CLI + :9600 monitoring API) ---------------------
+    _cmd(
+        "logstash_config_test", "Logstash", "Pipelines", "Test pipeline config",
+        "Validate a Logstash pipeline `.conf` file for syntax errors without starting ingestion.",
+        (Param("config", "Pipeline config path", "local_path", default="/usr/share/logstash/pipeline/logstash.conf"),),
+        lambda p: f"logstash --config.test_and_exit -f {_q(p.get('config'))}",
+        "`-t` / `--config.test_and_exit` parses input/filter/output blocks and exits 0 if valid.",
+        "logstash --config.test_and_exit -f /usr/share/logstash/pipeline/logstash.conf",
+        "Always run config test before reloading a production pipeline to avoid crashing active workers.",
+        container="logstash",
+        args_fn=lambda p: ["logstash", "--config.test_and_exit", "-f", str(p.get("config") or "")],
+    ),
+    _cmd(
+        "logstash_run_pipeline", "Logstash", "Pipelines", "Run pipeline config",
+        "Execute a Logstash pipeline config file (optionally with auto-reload on config edits).",
+        (
+            Param("config", "Pipeline config path", "local_path", default="/usr/share/logstash/pipeline/logstash.conf"),
+            Param("reload", "Auto-reload on change", "bool", default=True, required=False),
+        ),
+        lambda p: (
+            f"logstash -f {_q(p.get('config'))}"
+            + (" --config.reload.automatic" if p.get("reload") else "")
+        ),
+        "`-f <path>` loads a pipeline file or folder; `-e '<inline>'` runs an inline pipeline; `--config.reload.automatic` hot-reloads.",
+        "logstash -f /usr/share/logstash/pipeline/logstash.conf --config.reload.automatic",
+        "Long-running pipelines stay attached in the foreground; use `docker compose up -d logstash` for background ingestion.",
+        risk="caution", container="logstash",
+        args_fn=lambda p: [
+            "logstash", "-f", str(p.get("config") or ""),
+            *(["--config.reload.automatic"] if p.get("reload") else []),
+        ],
+    ),
+    _cmd(
+        "logstash_node_stats", "Logstash", "Monitoring", "Node & pipeline stats",
+        "Fetch live Logstash JVM, event throughput, and per-pipeline metrics from the `:9600` monitoring API.",
+        (Param("url", "Logstash API URL", "text", default="http://localhost:9600"),),
+        lambda p: f"curl -s {_q(str(p.get('url') or 'http://localhost:9600').rstrip('/') + '/_node/stats/pipelines?pretty')}",
+        "`/_node/stats/pipelines` shows events in/out/filtered; `/_node/stats/jvm` inspects heap pressure.",
+        "curl -s 'http://localhost:9600/_node/stats/pipelines?pretty'",
+        "Logstash exposes its monitoring API on port `9600` by default (separate from Beats input port `5044`).",
+        container="logstash",
+        exec_fn=lambda _fs, _prof, p, cli: _http_exec(
+            str(p.get("url") or "http://localhost:9600").rstrip("/") + "/_node/stats/pipelines?pretty",
+            "GET", "Logstash", cli,
+        ),
+    ),
+    _cmd(
+        "logstash_list_plugins", "Logstash", "Plugins", "List installed plugins",
+        "List all installed Logstash input, filter, codec, and output plugins.",
+        (Param("group", "Plugin group (optional)", "choice", default="all", choices=("all", "input", "filter", "output", "codec")),),
+        lambda p: (
+            "logstash-plugin list"
+            + (f" --group {p['group']}" if p.get("group") and p["group"] != "all" else "")
+        ),
+        "`--group input|filter|output|codec` filters by plugin type; `--verbose` prints exact versions.",
+        "logstash-plugin list --group output",
+        "Requires a running Logstash container (`logstash`) for live execution.",
+        container="logstash",
+        args_fn=lambda p: [
+            "logstash-plugin", "list",
+            *(["--group", str(p["group"])] if p.get("group") and p["group"] != "all" else []),
+        ],
     ),
 
     # -- Other / Custom (live in any bigdata-lab container) ------------------

@@ -224,6 +224,8 @@ _TOOL_TO_SERVICE_KEY = {
     "Impala": ("impala", "impala", 25000),
     "Flume": ("flume", "flume", 0),
     "Ambari / Cloudera Manager": ("ambari", "ambari", 8080),
+    "Elasticsearch": ("elasticsearch", "elasticsearch", 9200),
+    "Logstash": ("logstash", "logstash", 9600),
 }
 
 
@@ -281,6 +283,41 @@ def probe_generic_tool(tool: str, profile, docker_map: dict[str, dict]) -> dict:
         if zc:
             return {"status": "Running" if zc["state"] == "running" else "Stopped", "detail": f"ZooKeeper container is {zc['state']}"}
         return {"status": "Not detected", "detail": "Not needed by Kafka KRaft in bigdata-lab"}
+
+    if tool == "Elasticsearch":
+        ep = profile.service_port("elasticsearch", 9200) if hasattr(profile, "service_port") else 9200
+        try:
+            r = requests.get(f"http://{profile.host}:{ep}/_cluster/health", timeout=2)
+            d = r.json()
+            if "cluster_name" in d and "status" in d:
+                es_st = str(d.get("status") or "").lower()
+                st = "Degraded" if es_st == "red" else "Running"
+                return {
+                    "status": st,
+                    "detail": f"{d['cluster_name']} ({es_st}) · {d.get('number_of_nodes', 0)} node(s) · {d.get('active_shards', 0)} shard(s) (:{ep})",
+                }
+        except (requests.RequestException, ValueError):
+            pass
+        ec = docker_map.get(profile.service_container("elasticsearch", "elasticsearch") if hasattr(profile, "service_container") else "elasticsearch")
+        if ec:
+            return {"status": "Running" if ec["state"] == "running" else "Stopped", "detail": f"Elasticsearch container is {ec['state']}"}
+        return {"status": "Not detected", "detail": f"Elasticsearch REST API not reachable on :{ep}"}
+
+    if tool == "Logstash":
+        lp = profile.service_port("logstash", 9600) if hasattr(profile, "service_port") else 9600
+        try:
+            r = requests.get(f"http://{profile.host}:{lp}/_node/stats/pipelines", timeout=2)
+            d = r.json()
+            if "pipelines" in d or "version" in d:
+                pipes = len(d.get("pipelines") or {})
+                ver = d.get("version") or ""
+                return {"status": "Running", "detail": f"Logstash {ver} · {pipes} pipeline(s) (:{lp})".strip()}
+        except (requests.RequestException, ValueError):
+            pass
+        lc = docker_map.get(profile.service_container("logstash", "logstash") if hasattr(profile, "service_container") else "logstash")
+        if lc:
+            return {"status": "Running" if lc["state"] == "running" else "Stopped", "detail": f"Logstash container is {lc['state']}"}
+        return {"status": "Not detected", "detail": f"Logstash monitoring API not reachable on :{lp}"}
 
     if tool in _TOOL_TO_SERVICE_KEY:
         skey, def_c, _ = _TOOL_TO_SERVICE_KEY[tool]

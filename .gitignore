@@ -4,6 +4,7 @@
 # Allow documentation, license, packaging, logo asset, and gitignore
 !.gitignore
 !README.md
+!ARCHITECTURE.md
 !USER_MANUAL.md
 !LICENSE
 !requirements.txt
@@ -16,6 +17,8 @@
 !hdfs_client/*/
 !hdfs_client/**/*.py
 
-# Never track Python bytecode or caches
+# Never track Python bytecode, caches, or coverage reports
 __pycache__/
 *.py[cod]
+.coverage
+htmlcov/

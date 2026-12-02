@@ -41,6 +41,8 @@ _DIRECT_CONTAINERS = {
     "trino": ("trino", ["trino"]),
     "presto": ("trino", ["presto"]),
     "zkcli.sh": ("zookeeper", ["zkCli.sh"]),
+    "logstash": ("logstash", ["logstash"]),
+    "logstash-plugin": ("logstash", ["logstash-plugin"]),
 }
 
 TOOL_TERMINAL: dict[str, dict] = {
@@ -170,7 +172,23 @@ TOOL_TERMINAL: dict[str, dict] = {
         "container": "ambari",
         "placeholder": "Type Ambari / Docker commands (e.g. docker ps -a, !<cmd>, help)…",
         "welcome": "Ambari / CM Terminal ready. Type 'docker ...' or '!<cmd>' commands.",
-        "completions": ("docker",),
+        "completions": ("docker", "curl"),
+    },
+    "Elasticsearch": {
+        "prompt": "es>",
+        "color": "#00bfb3",
+        "container": "elasticsearch",
+        "placeholder": "Type Elasticsearch commands (e.g. curl -s http://localhost:9200/_cluster/health?pretty, !<cmd>, help)…",
+        "welcome": "Elasticsearch Terminal ready. Type 'curl -s http://localhost:9200/...' REST calls or '!<cmd>' for elasticsearch shell.",
+        "completions": ("curl",),
+    },
+    "Logstash": {
+        "prompt": "logstash>",
+        "color": "#f0a500",
+        "container": "logstash",
+        "placeholder": "Type Logstash commands (e.g. logstash --config.test_and_exit -f ..., curl -s http://localhost:9600/_node/stats, !<cmd>)…",
+        "welcome": "Logstash Terminal ready. Type 'logstash ...', 'logstash-plugin ...', 'curl http://localhost:9600/...', or '!<cmd>'.",
+        "completions": ("logstash", "logstash-plugin", "curl"),
     },
     "Other / Custom": {
         "prompt": "docker>",
@@ -265,6 +283,19 @@ def _tokenize(line: str) -> list[str]:
     return out
 
 
+def _missing_container_hint(container: str, args: list[str], stopped: bool = False) -> str:
+    cmd0 = (args[0] if args else "").lower()
+    parts = [
+        "Open the Docker tab to start it" if stopped else "Start this service in the Docker tab",
+        "or click Settings → Auto-Detect Docker to map your running containers.",
+    ]
+    if cmd0 in ("beeline", "hive") or "hive" in container.lower():
+        parts.append("Tip: for HiveQL without a Hive container, try `spark-sql -e \"...\"` on spark-master.")
+    elif cmd0 == "yarn" or "resourcemanager" in container.lower():
+        parts.append("Tip: if your stack uses Spark Standalone instead of YARN, use `spark-submit` or the Spark tool.")
+    return " ".join(parts)
+
+
 def _exec_in_container(profile, container: str, args: list[str]) -> str:
     if not getattr(profile, "docker", False):
         raise HdfsError(
@@ -279,6 +310,16 @@ def _exec_in_container(profile, container: str, args: list[str]) -> str:
         raise HdfsError(f"Failed to run docker exec: {e}", "Make sure Docker Desktop is running.") from e
     out = "\n".join(part for part in (r.stdout.strip(), r.stderr.strip()) if part)
     if r.returncode != 0:
+        if "No such container" in out:
+            raise HdfsError(
+                f"Container '{container}' was not found.",
+                _missing_container_hint(container, args, stopped=False),
+            )
+        if "is not running" in out:
+            raise HdfsError(
+                f"Container '{container}' is stopped (not running).",
+                _missing_container_hint(container, args, stopped=True),
+            )
         raise HdfsError(f"Command failed (exit {r.returncode}): {out}")
     return out or "(done)"
 
@@ -466,7 +507,7 @@ def run_terminal_line(line: str, fs, profile, progress_cb=None, tool: str = "HDF
         arg = stripped.split(None, 2)[2] if stripped.lower().startswith("switch to ") else stripped[6:]
         target_tool = resolve_tool(arg)
         if not target_tool:
-            raise HdfsError(f"Unknown tool '{arg.strip()}'.", "Type '/tool' to see all 17 supported tools.")
+            raise HdfsError(f"Unknown tool '{arg.strip()}'.", f"Type '/tool' to see all {len(TOOLS)} supported tools.")
         return f"Switched tool to: {target_tool}", False
     if stripped.startswith("!"):
         raw_cmd = stripped[1:].strip()
@@ -477,6 +518,20 @@ def run_terminal_line(line: str, fs, profile, progress_cb=None, tool: str = "HDF
 
     tokens = _tokenize(stripped)
     head = tokens[0].lower()
+    if head == "curl":
+        if len(tokens) < 2:
+            raise HdfsError("Missing curl URL/arguments.", "Example: curl -s http://localhost:9200/_cluster/health?pretty")
+        try:
+            r = subprocess.run(["curl", *tokens[1:]], capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise HdfsError(f"Failed to run curl: {e}", "Ensure curl is installed and the target URL is reachable.") from e
+        out = "\n".join(part for part in (r.stdout.strip(), r.stderr.strip()) if part)
+        if r.returncode != 0:
+            raise HdfsError(
+                f"curl failed (exit {r.returncode}): {out}",
+                "Verify the service is running in the Docker tab and its port is mapped.",
+            )
+        return out or "(done)", False
     if head == "docker":
         if len(tokens) < 2:
             raise HdfsError("Missing docker subcommand.", "Example: docker ps -a, docker start namenode, docker compose up -d")

@@ -18,6 +18,8 @@ _CONTAINER_TO_SERVICE = {
     "zookeeper": "zookeeper",
     "trino": "trino",
     "httpfs": "httpfs",
+    "elasticsearch": "elasticsearch",
+    "logstash": "logstash",
 }
 
 
