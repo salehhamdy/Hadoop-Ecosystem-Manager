@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from ..autodiscover import apply_discovery_to_profile, detected_containers_map, discover_docker_environment
 from ..commands import TRANSFER_IDS, format_size
-from ..console import run_terminal_line
+from ..console import run_terminal_line, tool_terminal_spec
 from ..core import ConnectionFailed, FileSystem, HdfsError
 from ..core.errors import from_remote
 from ..diagnostics import run_checks
@@ -1322,6 +1322,10 @@ class MainWindow(QMainWindow):
             self.xfer_strip.hide()
             self.workspace_stack.setCurrentWidget(self.tool_manager)
             self.tool_manager.set_tool(tool)
+        p = self.current_profile()
+        raw_c = tool_terminal_spec(tool).get("container") or p.namenode_container
+        resolved_c = p.resolve_container(raw_c) if hasattr(p, "resolve_container") else raw_c
+        self.terminal.set_tool(tool, container=resolved_c)
 
     def open_dashboard(self):
         if self.view_tabs.currentWidget() is self.dashboard_tab:
@@ -1867,7 +1871,8 @@ class MainWindow(QMainWindow):
             self._record_feed(f"{line} · {e}", "error", cli=line)
             self._record_memo("command", f"Terminal error: {line}", detail=f"{e}" + (f" — {hint}" if hint else ""), outcome="error", tool="Terminal")
 
-        self.run(lambda cb: run_terminal_line(line, self.fs, p, cb), on_ok, f"terminal: {line}", err=on_err)
+        active_tool = self.cmd_panel.current_tool()
+        self.run(lambda cb: run_terminal_line(line, self.fs, p, cb, tool=active_tool), on_ok, f"terminal: {line}", err=on_err)
 
     def _run_transfer(self, direction: str, src: str, dst: str, fn, on_ok=None, label="", on_done_any=None):
         row_id, cancel_ev = self.transfers.start_transfer(direction, src, dst)

@@ -28,7 +28,163 @@ _DIRECT_CONTAINERS = {
     "kafka-configs": ("kafka", ["/opt/kafka/bin/kafka-configs.sh"]),
     "kafka-configs.sh": ("kafka", ["/opt/kafka/bin/kafka-configs.sh"]),
     "airflow": ("airflow-webserver", ["airflow"]),
+    "yarn": ("resourcemanager", ["yarn"]),
+    "mapred": ("namenode", ["mapred"]),
+    "hive": ("hive-server", ["hive"]),
+    "beeline": ("hive-server", ["beeline"]),
+    "hbase": ("hbase-master", ["hbase"]),
+    "sqoop": ("namenode", ["sqoop"]),
+    "flume-ng": ("flume", ["flume-ng"]),
+    "oozie": ("oozie", ["oozie"]),
+    "pig": ("namenode", ["pig"]),
+    "impala-shell": ("impala", ["impala-shell"]),
+    "trino": ("trino", ["trino"]),
+    "presto": ("trino", ["presto"]),
+    "zkcli.sh": ("zookeeper", ["zkCli.sh"]),
 }
+
+TOOL_TERMINAL: dict[str, dict] = {
+    "HDFS": {
+        "prompt": "hdfs>",
+        "color": "#7ee2a8",
+        "container": "namenode",
+        "placeholder": "Type HDFS commands (e.g. ls /, du /user, hdfs dfs -df -h, !ls /etc/hadoop, help)…",
+        "welcome": "HDFS Terminal ready. Type 'help' for built-in commands, 'hdfs ...' for Hadoop CLI, or '!<cmd>' for container shell.",
+        "completions": ("hdfs", "hadoop"),
+    },
+    "YARN": {
+        "prompt": "yarn>",
+        "color": "#fbbf24",
+        "container": "resourcemanager",
+        "placeholder": "Type YARN commands (e.g. yarn application -list, yarn node -list, !<cmd>, help)…",
+        "welcome": "YARN Terminal ready. Type 'yarn ...' commands, '/tool <name>' to switch tools, or '!<cmd>' for container shell.",
+        "completions": ("yarn", "hadoop"),
+    },
+    "MapReduce": {
+        "prompt": "mapred>",
+        "color": "#fbbf24",
+        "container": "namenode",
+        "placeholder": "Type MapReduce commands (e.g. mapred job -list, hadoop jar ..., !<cmd>, help)…",
+        "welcome": "MapReduce Terminal ready. Type 'mapred ...' or 'hadoop jar ...' commands, or '!<cmd>' for container shell.",
+        "completions": ("mapred", "hadoop"),
+    },
+    "Hive": {
+        "prompt": "hive>",
+        "color": "#f59e0b",
+        "container": "hive-server",
+        "placeholder": "Type Hive commands (e.g. beeline -e 'SHOW DATABASES', hive -e ..., !<cmd>, help)…",
+        "welcome": "Hive Terminal ready. Type 'beeline ...' / 'hive ...' commands, or '!<cmd>' for container shell.",
+        "completions": ("hive", "beeline"),
+    },
+    "Spark": {
+        "prompt": "spark>",
+        "color": "#60a5fa",
+        "container": "spark-master",
+        "placeholder": "Type Spark commands (e.g. spark-submit ..., spark-sql -e 'SELECT 1', !ls /spark, help)…",
+        "welcome": "Spark Terminal ready. Type 'spark-submit ...', 'spark-sql ...', or '!<cmd>' for spark-master shell.",
+        "completions": ("spark-submit", "spark-sql", "spark-shell"),
+    },
+    "HBase": {
+        "prompt": "hbase>",
+        "color": "#f97316",
+        "container": "hbase-master",
+        "placeholder": "Type HBase commands (e.g. hbase shell, hbase hbck, !<cmd>, help)…",
+        "welcome": "HBase Terminal ready. Type 'hbase ...' commands or '!<cmd>' for container shell.",
+        "completions": ("hbase",),
+    },
+    "Kafka": {
+        "prompt": "kafka>",
+        "color": "#38bdf8",
+        "container": "kafka",
+        "placeholder": "Type Kafka commands (e.g. kafka-topics --bootstrap-server kafka:9092 --list, !ls /opt/kafka, help)…",
+        "welcome": "Kafka Terminal ready. Type 'kafka-topics ...', 'kafka-consumer-groups ...', or '!<cmd>' for kafka shell.",
+        "completions": ("kafka-topics", "kafka-consumer-groups", "kafka-console-consumer", "kafka-configs"),
+    },
+    "ZooKeeper": {
+        "prompt": "zk>",
+        "color": "#a3e635",
+        "container": "zookeeper",
+        "placeholder": "Type ZooKeeper commands (e.g. zkCli.sh ls /, !<cmd>, help)…",
+        "welcome": "ZooKeeper Terminal ready. Type 'zkCli.sh ...' commands or '!<cmd>' for container shell.",
+        "completions": ("zkCli.sh",),
+    },
+    "Sqoop": {
+        "prompt": "sqoop>",
+        "color": "#34d399",
+        "container": "namenode",
+        "placeholder": "Type Sqoop commands (e.g. sqoop list-databases ..., sqoop import ..., !<cmd>, help)…",
+        "welcome": "Sqoop Terminal ready. Type 'sqoop ...' commands or '!<cmd>' for container shell.",
+        "completions": ("sqoop",),
+    },
+    "Flume": {
+        "prompt": "flume>",
+        "color": "#2dd4bf",
+        "container": "flume",
+        "placeholder": "Type Flume commands (e.g. flume-ng version, !<cmd>, help)…",
+        "welcome": "Flume Terminal ready. Type 'flume-ng ...' commands or '!<cmd>' for container shell.",
+        "completions": ("flume-ng",),
+    },
+    "Oozie": {
+        "prompt": "oozie>",
+        "color": "#818cf8",
+        "container": "oozie",
+        "placeholder": "Type Oozie commands (e.g. oozie admin -status, oozie jobs, !<cmd>, help)…",
+        "welcome": "Oozie Terminal ready. Type 'oozie ...' commands or '!<cmd>' for container shell.",
+        "completions": ("oozie",),
+    },
+    "Pig": {
+        "prompt": "pig>",
+        "color": "#f472b6",
+        "container": "namenode",
+        "placeholder": "Type Pig commands (e.g. pig -version, pig script.pig, !<cmd>, help)…",
+        "welcome": "Pig Terminal ready. Type 'pig ...' commands or '!<cmd>' for container shell.",
+        "completions": ("pig",),
+    },
+    "Impala": {
+        "prompt": "impala>",
+        "color": "#c084fc",
+        "container": "impala",
+        "placeholder": "Type Impala commands (e.g. impala-shell -q 'SHOW DATABASES', !<cmd>, help)…",
+        "welcome": "Impala Terminal ready. Type 'impala-shell ...' commands or '!<cmd>' for container shell.",
+        "completions": ("impala-shell",),
+    },
+    "Presto / Trino": {
+        "prompt": "trino>",
+        "color": "#e879f9",
+        "container": "trino",
+        "placeholder": "Type Trino commands (e.g. trino --execute 'SHOW CATALOGS', !<cmd>, help)…",
+        "welcome": "Presto / Trino Terminal ready. Type 'trino ...' commands or '!<cmd>' for container shell.",
+        "completions": ("trino", "presto"),
+    },
+    "Airflow": {
+        "prompt": "airflow>",
+        "color": "#a78bfa",
+        "container": "airflow-webserver",
+        "placeholder": "Type Airflow commands (e.g. airflow dags list, airflow info, !airflow db check, help)…",
+        "welcome": "Airflow Terminal ready. Type 'airflow ...' commands or '!<cmd>' for airflow-webserver shell.",
+        "completions": ("airflow",),
+    },
+    "Ambari / Cloudera Manager": {
+        "prompt": "ambari>",
+        "color": "#fb7185",
+        "container": "ambari",
+        "placeholder": "Type Ambari / Docker commands (e.g. docker ps -a, !<cmd>, help)…",
+        "welcome": "Ambari / CM Terminal ready. Type 'docker ...' or '!<cmd>' commands.",
+        "completions": ("docker",),
+    },
+    "Other / Custom": {
+        "prompt": "docker>",
+        "color": "#60a5fa",
+        "container": "namenode",
+        "placeholder": "Type Docker or shell commands (e.g. docker ps -a, docker logs namenode, !<cmd>, help)…",
+        "welcome": "Docker / Custom Terminal ready. Type 'docker ...' commands, '/tool <name>' to switch tools, or '!<cmd>' for shell.",
+        "completions": ("docker",),
+    },
+}
+
+
+def tool_terminal_spec(tool: str) -> dict:
+    return TOOL_TERMINAL.get(tool) or TOOL_TERMINAL["HDFS"]
 
 
 def resolve_tool(query: str) -> str | None:
@@ -297,25 +453,27 @@ def _parse_builtin(tokens: list[str]):
     )
 
 
-def run_terminal_line(line: str, fs, profile, progress_cb=None) -> tuple[str, bool]:
+def run_terminal_line(line: str, fs, profile, progress_cb=None, tool: str = "HDFS") -> tuple[str, bool]:
     stripped = (line or "").strip()
     if not stripped:
         return "", False
     if stripped.lower() == "help":
-        return help_text(), False
+        spec = tool_terminal_spec(tool)
+        return f"Active tool: {tool} (prompt: {spec['prompt']})\n{spec['welcome']}\n\n" + help_text(), False
     if stripped.lower() == "/tool":
         return "Available tools:\n" + "\n".join(f"  {i}. {t}" for i, t in enumerate(TOOLS, 1)), False
     if stripped.lower().startswith("/tool ") or stripped.lower().startswith("switch to "):
         arg = stripped.split(None, 2)[2] if stripped.lower().startswith("switch to ") else stripped[6:]
-        tool = resolve_tool(arg)
-        if not tool:
+        target_tool = resolve_tool(arg)
+        if not target_tool:
             raise HdfsError(f"Unknown tool '{arg.strip()}'.", "Type '/tool' to see all 17 supported tools.")
-        return f"Switched tool to: {tool}", False
+        return f"Switched tool to: {target_tool}", False
     if stripped.startswith("!"):
         raw_cmd = stripped[1:].strip()
         if not raw_cmd:
             raise HdfsError("Empty shell command after '!'.")
-        return _docker_exec(profile, ["bash", "-c", raw_cmd]), False
+        target_c = tool_terminal_spec(tool).get("container") or profile.namenode_container
+        return _exec_in_container(profile, target_c, ["bash", "-c", raw_cmd]), False
 
     tokens = _tokenize(stripped)
     head = tokens[0].lower()
